@@ -1,0 +1,149 @@
+================================================================================
+OPIS ZASTOSOWANYCH ROZWIĄZAŃ BAZODANOWYCH I FUNKCJI USPRAWNIAJĄCYCH DZIAŁANIE
+Projekt: System Rezerwacji Usług – Gabinet Fizjoterapii (FizjoMed)
+Technologie: PHP 8+, MySQL 8+ / MariaDB, HTML5, CSS3, JavaScript
+================================================================================
+
+1. WIDOKI BAZODANOWE (SQL VIEWS) – DO CZEGO I GDZIE ZOSTAŁY UŻYTE
+--------------------------------------------------------------------------------
+Wszystkie widoki zdefiniowano w pliku: database/database.sql
+
+a) Widok: v_services_offer
+   - Do czego służy:
+     Łączy tabelę usług (services) z kategoriami (service_categories) oraz zlicza
+     aktywnych specjalistów przypisanych do danej usługi (specialists_count) i tworzy
+     ich listę tekstową (specialists_list) za pomocą GROUP_CONCAT.
+   - Gdzie został użyty w serwisie:
+     1) public/index.php – wyświetlanie katalogu oferty na stronie głównej oraz
+        filtrowanie usług według kategorii i dostępności (np. tylko usługi posiadające
+        aktywnego specjalistę).
+     2) public/client_panel.php – pobranie listy dostępnych usług w kroku 1
+        kreatora zamówienia wizyty.
+
+b) Widok: v_reservations_details
+   - Do czego służy:
+     Zastępuje wielokrotne łączenie 5 tabel (reservations, users jako klient,
+     employees, users jako pracownik, services, service_categories). Zwraca kompletne
+     dane zamówienia/wizyty: dane kontaktowe klienta, imię i nazwisko specjalisty,
+     nazwę usługi, kategorię, czas trwania oraz cenę końcową (final_price).
+   - Gdzie został użyty w serwisie:
+     1) public/client_panel.php – wyświetlanie nadchodzących wizyt klienta oraz
+        pełnej historii jego zamówień.
+     2) public/employee_panel.php – wyświetlanie harmonogramu wizyt danego
+        pracownika (dzisiejsze, przyszłe, historia) oraz szczegółów wybranej wizyty.
+     3) public/admin_reservations.php – lista wszystkich zamówień w panelu admina,
+        wielokryterialne filtrowanie oraz eksport zestawienia do pliku CSV.
+     4) public/admin_calendar.php – podgląd zaplanowanych wizyt w wybranym dniu
+        kalendarza zaplecza.
+
+c) Widok: v_dashboard_stats
+   - Do czego służy:
+     Agreguje najważniejsze statystyki serwisu w jednym zapytaniu: liczbę klientów,
+     aktywnych pracowników, aktywnych usług, wszystkich zamówień, wizyt na dziś
+     oraz łączny przychód ze zrealizowanych i potwierdzonych zamówień.
+   - Gdzie został użyty w serwisie:
+     1) public/admin_panel.php – kafelki statystyk na głównym ekranie (Dashboardzie)
+        panelu administratora.
+
+
+2. WYZWALACZE BAZODANOWE (SQL TRIGGERS) – DO CZEGO I GDZIE ZOSTAŁY UŻYTE
+--------------------------------------------------------------------------------
+Wszystkie wyzwalacze zdefiniowano w pliku: database/database.sql
+
+a) Wyzwalacz: trg_before_reservation_insert (BEFORE INSERT ON reservations)
+   - Do czego służy:
+     Pilnuje poprawności danych bezpośrednio na poziomie silnika bazy danych przed
+     zapisaniem zamówienia. Jeżeli status jest pusty, ustawia domyślnie 'oczekująca'.
+     Jeżeli godzina zakończenia wizyty jest wcześniejsza lub równa godzinie startu
+     (end_time <= start_time), przerywa zapis błędem SIGNAL SQLSTATE '45000'.
+   - Gdzie działa:
+     Uruchamia się automatycznie przy każdym dodaniu zamówienia w public/client_panel.php
+     (oraz przy imporcie lub ręcznym dodawaniu rekordów w bazie).
+
+b) Wyzwalacz: trg_after_reservation_insert (AFTER INSERT ON reservations)
+   - Do czego służy:
+     Automatycznie rejestruje utworzenie nowego zamówienia w tabeli dziennika
+     zdarzeń (reservation_logs), zapisując początkowy status i datę zdarzenia.
+   - Gdzie widać efekty w serwisie:
+     1) public/admin_panel.php – sekcja "Dziennik Wyzwalaczy SQL (reservation_logs)".
+
+c) Wyzwalacz: trg_after_reservation_status_update (AFTER UPDATE ON reservations)
+   - Do czego służy:
+     Gdy status zamówienia ulegnie zmianie (np. z 'oczekująca' na 'potwierdzona',
+     'zrealizowana' lub 'anulowana'), wyzwalacz automatycznie dopisuje historię zmiany
+     (stary status -> nowy status + dokładny czas) do tabeli reservation_logs.
+   - Gdzie działa i gdzie widać efekty:
+     Uruchamia się automatycznie podczas zmiany statusu zamówienia w:
+     - public/admin_reservations.php (zmiana statusu przez administratora),
+     - public/employee_panel.php (zmiana statusu wizyty przez pracownika),
+     - public/client_panel.php (anulowanie lub przełożenie wizyty przez klienta).
+     Historia wpisów wyzwalacza jest wyświetlana na żywo w public/admin_panel.php.
+
+d) Wyzwalacz: trg_after_user_role_employee (AFTER UPDATE ON users)
+   - Do czego służy:
+     Jeżeli administrator zmieni rolę zwykłego użytkownika na 'employee', wyzwalacz
+     sprawdza, czy użytkownik posiada już rekord w tabeli employees – a jeśli nie,
+     automatycznie tworzy mu profil pracownika.
+   - Gdzie działa:
+     public/admin_users.php – podczas zmiany uprawnień (roli) konta przez admina.
+
+
+3. FUNKCJE BAZODANOWE (SQL FUNCTIONS) I TRANSAKCJE
+--------------------------------------------------------------------------------
+a) Funkcja SQL: fn_calculate_end_time(p_start TIME, p_duration INT)
+   - Do czego służy:
+     Na podstawie godziny rozpoczęcia wizyty oraz czasu trwania usługi w minutach
+     wylicza dokładną godzinę zakończenia zabiegu (ADDTIME).
+   - Gdzie została użyta:
+     public/client_panel.php – podczas weryfikacji i zapisu nowego zamówienia wizyty.
+
+b) Funkcja SQL: fn_discount_price(p_price DECIMAL(10,2), p_completed_visits INT)
+   - Do czego służy:
+     Realizuje program lojalnościowy stałego klienta. Jeżeli klient ma na koncie
+     co najmniej 3 zrealizowane wizyty, funkcja automatycznie nalicza 10% rabatu
+     od ceny bazowej usługi.
+   - Gdzie została użyta:
+     public/client_panel.php – wyliczanie cen promocyjnych w katalogu wyboru usługi
+     (krok 1 kreatora) oraz zapis końcowej kwoty zamówienia (final_price).
+
+c) Transakcje bazodanowe (PDO beginTransaction / commit / rollBack):
+   - Gdzie zostały użyte i po co:
+     1) public/client_panel.php – podczas tworzenia oraz przekładania rezerwacji
+        zastosowano transakcję z blokadą wierszy SELECT ... FOR UPDATE. Chroni to
+        sklep przed tzw. wyścigiem (Race Condition), czyli sytuacją, w której dwóch
+        klientów kliknie ten sam termin w tej samej sekundzie.
+     2) public/reset_password.php – atomowa zmiana hasła użytkownika połączona
+        z oznaczeniem tokenu resetującego jako wykorzystanego (used = 1).
+     3) public/admin_employees.php, public/employee_panel.php, public/admin_users.php –
+        spójna aktualizacja powiązanych tabel (users + employees + employee_services).
+
+
+4. INNE FUNKCJE USPRAWNIAJĄCE DZIAŁANIE SKLEPU / SERWISU
+--------------------------------------------------------------------------------
+1) Filtrowanie usług wg kategorii, dostępności i kalendarza (public/index.php):
+   Klient może przefiltrować ofertę po kategorii, statusie dostępności lub kliknąć
+   konkretny dzień w pasku kalendarza – system przelicza wolne sloty godzinowe
+   i pokazuje tylko te usługi, które można w danym dniu faktycznie zamówić.
+
+2) Interaktywny 5-krokowy kalendarz rezerwacji AJAX / Fetch API (public/client_panel.php + js/script.js):
+   Dynamiczne pobieranie specjalistów, podświetlanie dni dyżurów w graficznym
+   kalendarzu miesięcznym oraz wyznaczanie wolnych i zajętych przedziałów czasowych
+   bez przeładowywania strony.
+
+3) System powiadomień e-mail z dziennikiem i podglądem (includes/mailer.php + tabela email_logs):
+   Wysyłka potwierdzenia rejestracji, linku do resetu zapomnianego hasła oraz
+   opcjonalnego potwierdzenia zamówienia wizyty na e-mail klienta (wraz z logowaniem
+   w bazie danych i podglądem wiadomości na ekranie).
+
+4) Bezpieczny reset zapomnianego hasła (public/forgot_password.php + public/reset_password.php):
+   Generowanie jednorazowych tokenów kryptograficznych ważnych przez 60 minut.
+
+5) Interfejs zaplecza zależny od uprawnień (includes/admin_header.php + public/admin_calendar.php):
+   Wspólny system zaplecza automatycznie dostosowuje nawigację i zakres danych:
+   Administrator zarządza całą placówką (klientami, kategoriami, usługami, kalendarzem
+   wszystkich pracowników i zamówieniami), natomiast Pracownik widzi wyłącznie
+   własne wizyty i swój kalendarz dostępności.
+
+6) Eksport zamówień do pliku CSV (public/admin_reservations.php):
+   Administrator może jednym kliknięciem pobrać przefiltrowaną listę zamówień do
+   arkusza kalkulacyjnego (Excel / LibreOffice Calc) z polskimi znakami UTF-8.

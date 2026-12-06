@@ -33,6 +33,11 @@ document.addEventListener('DOMContentLoaded', function () {
 
     const employeesContainer = document.getElementById('employees-container');
     const upcomingDatesChips = document.getElementById('upcoming-dates-chips');
+    const calPrevBtn = document.getElementById('cal-prev-btn');
+    const calNextBtn = document.getElementById('cal-next-btn');
+    const calMonthTitle = document.getElementById('cal-month-title');
+    const calendarDaysGrid = document.getElementById('calendar-days-grid');
+
     const slotsInfoBar = document.getElementById('slots-info-bar');
     const slotsContainer = document.getElementById('slots-container');
     const confirmBtn = document.getElementById('confirm-reservation-btn');
@@ -43,6 +48,14 @@ document.addEventListener('DOMContentLoaded', function () {
     const sumTime = document.getElementById('sum-time');
     const sumPrice = document.getElementById('sum-price');
 
+    const polishMonths = [
+        'Styczeń', 'Luty', 'Marzec', 'Kwiecień', 'Maj', 'Czerwiec',
+        'Lipiec', 'Sierpień', 'Wrzesień', 'Październik', 'Listopad', 'Grudzień'
+    ];
+
+    const nowObj = new Date();
+    const todayStr = formatIsoDate(nowObj.getFullYear(), nowObj.getMonth() + 1, nowObj.getDate());
+
     let state = {
         serviceId: 0,
         serviceName: '',
@@ -51,10 +64,137 @@ document.addEventListener('DOMContentLoaded', function () {
         employeeId: 0,
         employeeName: '',
         upcomingDates: [],
+        calendarRules: { exact_dates: {}, weekday_hours: {} },
+        calYear: nowObj.getFullYear(),
+        calMonth: nowObj.getMonth(),
         selectedDate: '',
         selectedStart: '',
         selectedEnd: ''
     };
+
+    function formatIsoDate(year, month1Based, day) {
+        const mm = month1Based < 10 ? '0' + month1Based : '' + month1Based;
+        const dd = day < 10 ? '0' + day : '' + day;
+        return year + '-' + mm + '-' + dd;
+    }
+
+    function getShiftHoursForDate(dateStr, jsDateObj) {
+        const rules = state.calendarRules || { exact_dates: {}, weekday_hours: {} };
+        if (rules.exact_dates && rules.exact_dates[dateStr]) {
+            return rules.exact_dates[dateStr];
+        }
+        const jsDay = jsDateObj.getDay();
+        const isoDay = jsDay === 0 ? 7 : jsDay;
+        if (rules.weekday_hours && rules.weekday_hours[String(isoDay)]) {
+            return rules.weekday_hours[String(isoDay)];
+        }
+        return null;
+    }
+
+    function renderGraphicalCalendar() {
+        if (!calendarDaysGrid) {
+            return;
+        }
+
+        if (state.employeeId <= 0) {
+            calPrevBtn.disabled = true;
+            calNextBtn.disabled = true;
+            calMonthTitle.textContent = 'Kalendarz dyżurów';
+            calendarDaysGrid.innerHTML = '<div class="text-muted" style="grid-column: 1 / -1; text-align:center; padding: 1.5rem 0; font-size:0.88rem;">Wybierz fizjoterapeutę w kroku 2, aby wyświetlić kalendarz jego dyżurów.</div>';
+            return;
+        }
+
+        const year = state.calYear;
+        const month = state.calMonth;
+        calMonthTitle.textContent = polishMonths[month] + ' ' + year;
+
+        const isCurrentOrPastMonth = (year < nowObj.getFullYear()) || (year === nowObj.getFullYear() && month <= nowObj.getMonth());
+        calPrevBtn.disabled = isCurrentOrPastMonth;
+        calNextBtn.disabled = false;
+
+        calendarDaysGrid.innerHTML = '';
+
+        const firstDayOfMonth = new Date(year, month, 1);
+        const daysInMonth = new Date(year, month + 1, 0).getDate();
+        const firstIsoWeekday = firstDayOfMonth.getDay() === 0 ? 7 : firstDayOfMonth.getDay();
+
+        for (let emptyIdx = 1; emptyIdx < firstIsoWeekday; emptyIdx++) {
+            const emptyCell = document.createElement('div');
+            emptyCell.className = 'cal-day cal-day-empty';
+            calendarDaysGrid.appendChild(emptyCell);
+        }
+
+        for (let day = 1; day <= daysInMonth; day++) {
+            const cellDateObj = new Date(year, month, day);
+            const dateStr = formatIsoDate(year, month + 1, day);
+            const shiftHours = getShiftHoursForDate(dateStr, cellDateObj);
+            const isPast = dateStr < todayStr;
+            const isToday = dateStr === todayStr;
+            const isSelected = state.selectedDate === dateStr;
+
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'cal-day';
+
+            if (isToday) {
+                btn.classList.add('cal-day-today');
+            }
+
+            const numSpan = document.createElement('span');
+            numSpan.className = 'cal-day-num';
+            numSpan.textContent = String(day);
+
+            const hoursSpan = document.createElement('span');
+            hoursSpan.className = 'cal-day-hours';
+
+            if (isPast) {
+                btn.classList.add('cal-day-past');
+                btn.disabled = true;
+                hoursSpan.textContent = 'Minął';
+            } else if (shiftHours) {
+                btn.classList.add('cal-day-available');
+                if (isSelected) {
+                    btn.classList.add('cal-day-selected');
+                }
+                hoursSpan.textContent = shiftHours.split(',')[0];
+                btn.title = 'Dyżur: ' + shiftHours + ' – kliknij, aby wybrać ' + dateStr;
+                btn.addEventListener('click', function () {
+                    selectDate(dateStr);
+                });
+            } else {
+                btn.classList.add('cal-day-off');
+                btn.disabled = true;
+                hoursSpan.textContent = 'Wolne';
+                btn.title = 'Brak dyżuru w tym dniu';
+            }
+
+            btn.appendChild(numSpan);
+            btn.appendChild(hoursSpan);
+            calendarDaysGrid.appendChild(btn);
+        }
+    }
+
+    if (calPrevBtn) {
+        calPrevBtn.addEventListener('click', function () {
+            state.calMonth--;
+            if (state.calMonth < 0) {
+                state.calMonth = 11;
+                state.calYear--;
+            }
+            renderGraphicalCalendar();
+        });
+    }
+
+    if (calNextBtn) {
+        calNextBtn.addEventListener('click', function () {
+            state.calMonth++;
+            if (state.calMonth > 11) {
+                state.calMonth = 0;
+                state.calYear++;
+            }
+            renderGraphicalCalendar();
+        });
+    }
 
     function updateIndicators(currentStep) {
         const indicators = [ind1, ind2, ind3, ind4, ind5];
@@ -96,16 +236,18 @@ document.addEventListener('DOMContentLoaded', function () {
             state.employeeId = 0;
             state.employeeName = '';
             state.upcomingDates = [];
+            state.calendarRules = { exact_dates: {}, weekday_hours: {} };
             inputEmployeeId.value = '';
             step3Section.classList.add('disabled-step');
             inputDate.disabled = true;
             upcomingDatesChips.innerHTML = '<span class="text-muted" style="font-size:0.85rem;">Wybierz fizjoterapeutę w kroku 2.</span>';
+            renderGraphicalCalendar();
         }
         if (stepNumber <= 3) {
             state.selectedDate = '';
             inputDate.value = '';
             step4Section.classList.add('disabled-step');
-            slotsInfoBar.textContent = 'Wybierz datę w kroku 3, aby zobaczyć wolne godziny.';
+            slotsInfoBar.textContent = 'Wybierz datę w kalendarzu w kroku 3, aby zobaczyć wolne godziny.';
             slotsContainer.innerHTML = '';
         }
         if (stepNumber <= 4) {
@@ -147,6 +289,13 @@ document.addEventListener('DOMContentLoaded', function () {
         state.selectedDate = dateStr;
         inputDate.value = dateStr;
 
+        const parts = dateStr.split('-');
+        if (parts.length === 3) {
+            state.calYear = parseInt(parts[0], 10);
+            state.calMonth = parseInt(parts[1], 10) - 1;
+        }
+
+        renderGraphicalCalendar();
         renderUpcomingDateChips(state.upcomingDates);
 
         step4Section.classList.remove('disabled-step');
@@ -167,7 +316,7 @@ document.addEventListener('DOMContentLoaded', function () {
                 }
 
                 if (!data.shifts || data.shifts.length === 0) {
-                    slotsInfoBar.textContent = 'W wybranym dniu (' + dateStr + ') fizjoterapeuta nie ma wyznaczonych godzin pracy. Wybierz inny dzień.';
+                    slotsInfoBar.textContent = 'W wybranym dniu (' + dateStr + ') fizjoterapeuta nie ma wyznaczonych godzin pracy. Wybierz podświetlony dzień w kalendarzu.';
                     return;
                 }
 
@@ -245,12 +394,16 @@ document.addEventListener('DOMContentLoaded', function () {
         state.employeeId = emp.employee_id;
         state.employeeName = emp.name + ' ' + emp.surname;
         state.upcomingDates = emp.upcoming_dates || [];
+        state.calendarRules = emp.calendar_rules || { exact_dates: {}, weekday_hours: {} };
+        state.calYear = nowObj.getFullYear();
+        state.calMonth = nowObj.getMonth();
         inputEmployeeId.value = emp.employee_id;
 
         step3Section.classList.remove('disabled-step');
         inputDate.disabled = false;
         updateIndicators(3);
 
+        renderGraphicalCalendar();
         renderUpcomingDateChips(state.upcomingDates);
 
         if (preselectDate) {

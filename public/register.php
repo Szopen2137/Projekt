@@ -1,6 +1,7 @@
 <?php
 session_start();
 require_once '../includes/config.php';
+require_once '../includes/mailer.php';
 
 if (isset($_SESSION['user_id'])) {
     if ($_SESSION['role'] === 'admin') {
@@ -15,11 +16,13 @@ if (isset($_SESSION['user_id'])) {
 
 $error = '';
 $success = '';
+$emailPreview = null;
 
 $name = '';
 $surname = '';
 $email = '';
 $phone = '';
+$sendConfirmEmail = true;
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $name = trim($_POST['name'] ?? '');
@@ -28,6 +31,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $phone = trim($_POST['phone'] ?? '');
     $password = $_POST['password'] ?? '';
     $password_repeat = $_POST['password_repeat'] ?? '';
+    $sendConfirmEmail = isset($_POST['send_confirm_email']);
 
     if (empty($name) || empty($surname) || empty($email) || empty($password) || empty($password_repeat)) {
         $error = 'Wypełnij wszystkie wymagane pola.';
@@ -47,18 +51,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         try {
             $stmt = $pdo->prepare('SELECT id FROM users WHERE email = :email LIMIT 1');
             $stmt->execute(['email' => $email]);
-            
+
             if ($stmt->fetch()) {
                 $error = 'Konto z podanym adresem e-mail już istnieje.';
             } else {
-                // Hashowanie hasła (bcrypt)
                 $hashed_password = password_hash($password, PASSWORD_DEFAULT);
-                
+
                 $insertStmt = $pdo->prepare('
-                    INSERT INTO users (name, surname, email, phone, password, role, active) 
+                    INSERT INTO users (name, surname, email, phone, password, role, active)
                     VALUES (:name, :surname, :email, :phone, :password, "client", 1)
                 ');
-                
+
                 $result = $insertStmt->execute([
                     'name'     => $name,
                     'surname'  => $surname,
@@ -68,7 +71,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 ]);
 
                 if ($result) {
-                    $success = 'Rejestracja zakończona sukcesem! Możesz się teraz zalogować.';
+                    if ($sendConfirmEmail) {
+                        $mailBody = "Dzień dobry $name $surname!\n\n"
+                            . "Dziękujemy za rejestrację w serwisie Gabinetu Fizjoterapii FizjoMed.\n"
+                            . "Twój login: $email\n"
+                            . "Konto jest już aktywne – możesz się zalogować i zamawiać wizyty online.\n\n"
+                            . "Pozdrawiamy,\nZespół FizjoMed";
+                        sendAppEmail($pdo, $email, 'Potwierdzenie rejestracji w serwisie FizjoMed', $mailBody, 'registration');
+                        $emailPreview = consumeEmailPreview();
+                        $success = 'Rejestracja zakończona sukcesem! Na podany adres e-mail wysłano potwierdzenie założenia konta.';
+                    } else {
+                        $success = 'Rejestracja zakończona sukcesem! Możesz się teraz zalogować.';
+                    }
                     $name = $surname = $email = $phone = '';
                 } else {
                     $error = 'Wystąpił błąd podczas rejestracji. Spróbuj ponownie.';
@@ -85,7 +99,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Rejestracja - Gabinet Fizjoterapii</title>
+    <title>Rejestracja - Gabinet FizjoMed</title>
     <link rel="stylesheet" href="../css/style.css">
 </head>
 <body class="auth-page">
@@ -93,8 +107,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         <div class="card auth-card">
             <div class="auth-header">
                 <span class="auth-icon">⚕</span>
-                <h2>Rejestracja Pacjenta</h2>
-                <p>Załóż konto w Gabinecie Fizjoterapii</p>
+                <h2>Rejestracja Klienta</h2>
+                <p>Załóż konto, aby zamawiać usługi i wizyty</p>
             </div>
 
             <?php if (!empty($error)): ?>
@@ -106,8 +120,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             <?php if (!empty($success)): ?>
                 <div class="alert alert-success">
                     <?php echo htmlspecialchars($success); ?>
-                    <p class="mt-2"><a href="login.php" class="btn btn-primary btn-sm">Przejdź do logowania</a></p>
+                    <p class="mt-2"><a href="login.php" class="btn btn-primary btn-sm">Przejdź do logowania &rarr;</a></p>
                 </div>
+
+                <?php if ($emailPreview): ?>
+                    <div class="detail-block mb-3" style="font-size:0.85rem;">
+                        <h4>📧 Podgląd wysłanego potwierdzenia e-mail</h4>
+                        <p><strong>Do:</strong> <?php echo htmlspecialchars($emailPreview['to']); ?></p>
+                        <p><strong>Temat:</strong> <?php echo htmlspecialchars($emailPreview['subject']); ?></p>
+                        <pre style="white-space:pre-wrap; font-family:inherit; margin-top:0.5rem; background:#fff; padding:0.65rem; border-radius:6px; border:1px solid #e2e8f0;"><?php echo htmlspecialchars($emailPreview['message']); ?></pre>
+                    </div>
+                <?php endif; ?>
             <?php endif; ?>
 
             <?php if (empty($success)): ?>
@@ -142,6 +165,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         <label for="password_repeat">Powtórz hasło *</label>
                         <input type="password" id="password_repeat" name="password_repeat" class="form-control" required minlength="8" placeholder="Powtórz hasło">
                     </div>
+                </div>
+
+                <div class="form-group">
+                    <label style="font-weight:normal; display:flex; align-items:center; gap:0.5rem; cursor:pointer;">
+                        <input type="checkbox" name="send_confirm_email" value="1" <?php echo $sendConfirmEmail ? 'checked' : ''; ?>>
+                        <span>Wyślij potwierdzenie rejestracji na podany adres e-mail</span>
+                    </label>
                 </div>
 
                 <button type="submit" class="btn btn-primary btn-block">Zarejestruj się</button>

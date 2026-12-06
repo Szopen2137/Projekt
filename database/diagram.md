@@ -1,74 +1,104 @@
-## Schemat Bazy Danych
+## Schemat Bazy Danych (ERD)
 
 ```mermaid
 erDiagram
-    users ||--o{ employees : "posiada profil fizjoterapeuty"
-    users ||--o{ reservations : "jako pacjent umawia wizytę"
-    service_categories ||--o{ services : "grupuje zabiegi (np. Masaże, Fizykoterapia)"
-    employees ||--o{ employee_availability : "deklaruje grafik przyjęć"
-    employees ||--o{ employee_services : "ma uprawnienia do zabiegów"
-    services ||--o{ employee_services : "jest wykonywany przez fizjoterapeutę"
-    employees ||--o{ reservations : "przeprowadza terapię"
-    services ||--o{ reservations : "obejmuje zarezerwowany zabieg"
+    users ||--o{ employees : "posiada profil pracownika"
+    users ||--o{ reservations : "zamawia wizytę"
+    users ||--o{ password_resets : "generuje token resetu hasła"
+    service_categories ||--o{ services : "grupuje usługi"
+    employees ||--o{ employee_availability : "określa kalendarz dyżurów"
+    employees ||--o{ employee_services : "wykonuje usługi (N:M)"
+    services ||--o{ employee_services : "przypisana do pracownika"
+    employees ||--o{ reservations : "realizuje wizytę"
+    services ||--o{ reservations : "obejmuje usługę"
+    reservations ||--o{ reservation_logs : "loguje zmiany statusów (TRIGGER)"
 
     users {
         int id PK
-        varchar name "Imię"
-        varchar surname "Nazwisko"
-        varchar email "E-mail"
-        varchar password "Hasło"
-        varchar phone "Telefon kontaktowy"
-        varchar role "pacjent/fizjoterapeuta/admin"
-        boolean active "Czy konto aktywne"
+        varchar name
+        varchar surname
+        varchar email
+        varchar password
+        varchar phone
+        varchar role "client / employee / admin"
+        boolean active
         datetime created_at
+    }
+
+    password_resets {
+        int id PK
+        int user_id FK
+        varchar token
+        datetime expires_at
+        boolean used
+        datetime created_at
+    }
+
+    email_logs {
+        int id PK
+        varchar recipient_email
+        varchar subject
+        text message
+        varchar email_type "registration / reset / reservation"
+        datetime sent_at
     }
 
     service_categories {
         int id PK
-        varchar name "Nazwa (np. Terapia manualna)"
-        text description "Opis kategorii"
+        varchar name
+        text description
     }
 
     services {
         int id PK
         int category_id FK
-        varchar name "Zabieg (np. Masaż leczniczy)"
-        text description "Opis terapii"
-        int duration "Czas trwania w minutach"
-        decimal price "Cena zabiegu"
-        boolean active "Czy zabieg jest w ofercie"
+        varchar name
+        text description
+        int duration
+        decimal price
+        boolean active
     }
 
     employees {
         int id PK
-        int user_id FK "Powiązanie z kontem fizjoterapeuty"
-        text description "Specjalizacja i doświadczenie"
-        boolean active "Czy aktualnie pracuje"
+        int user_id FK
+        text description
+        boolean active
     }
 
     employee_services {
-        int employee_id FK "ID Fizjoterapeuty"
-        int service_id FK "ID Zabiegu"
+        int employee_id FK
+        int service_id FK
     }
 
     employee_availability {
         int id PK
-        int employee_id FK "ID Fizjoterapeuty"
-        date day_of_week "Dzień przyjęć"
-        time start_time "Początek zmiany"
-        time end_time "Koniec zmiany"
+        int employee_id FK
+        date day_of_week
+        time start_time
+        time end_time
     }
 
     reservations {
         int id PK
-        int user_id FK "ID Pacjenta"
-        int employee_id FK "ID Fizjoterapeuty"
-        int service_id FK "ID Zabiegu"
-        date reservation_date "Data wizyty"
-        time start_time "Godzina rozpoczęcia"
-        time end_time "Godzina zakończenia"
-        varchar status "oczekująca/zrealizowana/anulowana"
-        text comment "Dolegliwości pacjenta"
+        int user_id FK
+        int employee_id FK
+        int service_id FK
+        date reservation_date
+        time start_time
+        time end_time
+        decimal final_price
+        varchar status
+        text comment
         datetime created_at
+    }
+
+    reservation_logs {
+        int id PK
+        int reservation_id FK
+        varchar old_status
+        varchar new_status
+        varchar note
+        datetime changed_at
     }
 ```

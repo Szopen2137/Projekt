@@ -148,17 +148,11 @@ $user = $stmt->fetch();
 $selectedReservation = null;
 if (isset($_GET['details_id'])) {
     $detailsId = (int)$_GET['details_id'];
+    // Pobranie szczegółów z WIDOKU SQL v_reservations_details
     $detStmt = $pdo->prepare('
-        SELECT r.*,
-               u_client.name AS client_name, u_client.surname AS client_surname,
-               u_client.email AS client_email, u_client.phone AS client_phone,
-               s.name AS service_name, s.description AS service_desc, s.duration AS service_duration, s.price AS service_price,
-               c.name AS category_name
-        FROM reservations r
-        JOIN users u_client ON r.user_id = u_client.id
-        JOIN services s ON r.service_id = s.id
-        JOIN service_categories c ON s.category_id = c.id
-        WHERE r.id = :res_id
+        SELECT *, final_price AS service_price
+        FROM v_reservations_details
+        WHERE id = :res_id
     ');
     $detStmt->execute(['res_id' => $detailsId]);
     $foundRes = $detStmt->fetch();
@@ -172,18 +166,12 @@ if (isset($_GET['details_id'])) {
     }
 }
 
+// Pobranie wizyt pracownika z WIDOKU SQL v_reservations_details
 $resStmt = $pdo->prepare('
-    SELECT r.*,
-           u_client.name AS client_name, u_client.surname AS client_surname,
-           u_client.email AS client_email, u_client.phone AS client_phone,
-           s.name AS service_name, s.duration AS service_duration, s.price AS service_price,
-           c.name AS category_name
-    FROM reservations r
-    JOIN users u_client ON r.user_id = u_client.id
-    JOIN services s ON r.service_id = s.id
-    JOIN service_categories c ON s.category_id = c.id
-    WHERE r.employee_id = :emp_id
-    ORDER BY r.reservation_date ASC, r.start_time ASC
+    SELECT *, final_price AS service_price
+    FROM v_reservations_details
+    WHERE employee_id = :emp_id
+    ORDER BY reservation_date ASC, start_time ASC
 ');
 $resStmt->execute(['emp_id' => $employeeId]);
 $allReservations = $resStmt->fetchAll();
@@ -254,29 +242,13 @@ function empStatusBadgeClass(string $status): string
     <link rel="stylesheet" href="../css/style.css">
 </head>
 <body>
-    <header class="app-header">
-        <div class="header-container">
-            <a href="index.php" class="header-brand">
-                <span class="brand-icon">⚕</span>
-                <span>Fizjo<strong>Med</strong></span>
-            </a>
-            <nav class="header-nav">
-                <span class="user-greeting">Fizjoterapeuta: <strong><?php echo htmlspecialchars($user['name'] . ' ' . $user['surname']); ?></strong></span>
-                <a href="#dzisiaj" class="btn btn-primary btn-sm">Wizyty dziś (<?php echo count($todayReservations); ?>)</a>
-                <a href="#przyszle" class="btn btn-outline btn-sm">Przyszłe (<?php echo count($futureReservations); ?>)</a>
-                <a href="#historia" class="btn btn-outline btn-sm">Historia</a>
-                <a href="#grafik" class="btn btn-outline btn-sm">Mój grafik i profil</a>
-                <a href="index.php" class="btn btn-outline btn-sm">Strona główna</a>
-                <a href="logout.php" class="btn btn-danger btn-sm">Wyloguj się</a>
-            </nav>
-        </div>
-    </header>
+    <?php require_once '../includes/admin_header.php'; ?>
 
     <main class="panel-container">
         <div class="panel-welcome">
-            <div class="badge-role badge-employee">Strefa Fizjoterapeuty</div>
-            <h1>Panel Pracownika – Obsługa Wizyt</h1>
-            <p>Witaj, <?php echo htmlspecialchars($user['name'] . ' ' . $user['surname']); ?>. Przeglądaj własny harmonogram zabiegów, sprawdzaj szczegóły pacjentów i aktualizuj statusy wizyt.</p>
+            <div class="badge-role badge-employee">Uprawnienia: Pracownik</div>
+            <h1>Zaplecze Pracownika – Obsługa Zamówień i Wizyt</h1>
+            <p>Witaj, <?php echo htmlspecialchars($user['name'] . ' ' . $user['surname']); ?>. Widzisz interfejs zaplecza dostosowany do roli pracownika (własne wizyty, kalendarz i grafik).</p>
         </div>
 
         <?php if (!empty($errorMsg)): ?>

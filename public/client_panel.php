@@ -1,9 +1,11 @@
 <?php
 session_start();
 require_once '../includes/config.php';
+require_once '../includes/schedule_helper.php';
+require_once '../includes/mailer.php';
 
 if (!isset($_SESSION['user_id'])) {
-    header('Location: login.php');
+    header('Location: login.php?info=login_required');
     exit;
 }
 
@@ -15,187 +17,7 @@ if ($_SESSION['role'] !== 'client') {
 $userId = (int)$_SESSION['user_id'];
 $successMsg = '';
 $errorMsg = '';
-
-function getPolishWeekdayName(int $isoDay): string
-{
-    $names = [
-        1 => 'Poniedziałek',
-        2 => 'Wtorek',
-        3 => 'Środa',
-        4 => 'Czwartek',
-        5 => 'Piątek',
-        6 => 'Sobota',
-        7 => 'Niedziela'
-    ];
-    return $names[$isoDay] ?? '';
-}
-
-function timeToMinutes(string $timeStr): int
-{
-    $parts = explode(':', $timeStr);
-    return ((int)($parts[0] ?? 0)) * 60 + ((int)($parts[1] ?? 0));
-}
-
-function minutesToTime(int $minutes): string
-{
-    $h = intdiv($minutes, 60);
-    $m = $minutes % 60;
-    return sprintf('%02d:%02d', $h, $m);
-}
-
-function getEmployeeShiftsForDate(PDO $pdo, int $employeeId, string $date): array
-{
-    $stmt = $pdo->prepare('
-        SELECT day_of_week, start_time, end_time
-        FROM employee_availability
-        WHERE employee_id = :emp_id
-        ORDER BY day_of_week DESC, start_time ASC
-    ');
-    $stmt->execute(['emp_id' => $employeeId]);
-    $rows = $stmt->fetchAll();
-
-    $exactShifts = [];
-    foreach ($rows as $row) {
-        if ($row['day_of_week'] === $date) {
-            $exactShifts[] = [
-                'start_time' => substr($row['start_time'], 0, 5) . ':00',
-                'end_time'   => substr($row['end_time'], 0, 5) . ':00'
-            ];
-        }
-    }
-
-    if (!empty($exactShifts)) {
-        return $exactShifts;
-    }
-
-    $ts = strtotime($date);
-    if ($ts === false) {
-        return [];
-    }
-    $targetWeekday = (int)date('N', $ts);
-    $weekdayShifts = [];
-    $seen = [];
-
-    foreach ($rows as $row) {
-        $rowTs = strtotime($row['day_of_week']);
-        if ($rowTs !== false && (int)date('N', $rowTs) === $targetWeekday) {
-            $start = substr($row['start_time'], 0, 5) . ':00';
-            $end = substr($row['end_time'], 0, 5) . ':00';
-            $key = $start . '-' . $end;
-            if (!isset($seen[$key])) {
-                $seen[$key] = true;
-                $weekdayShifts[] = [
-                    'start_time' => $start,
-                    'end_time'   => $end
-                ];
-            }
-        }
-    }
-
-    usort($weekdayShifts, fn($a, $b) => strcmp($a['start_time'], $b['start_time']));
-    return $weekdayShifts;
-}
-
-function getEmployeeUpcomingDates(PDO $pdo, int $employeeId, int $limit = 8): array
-{
-    $upcoming = [];
-    $todayTs = strtotime(date('Y-m-d'));
-
-    for ($i = 0; $i < 28 && count($upcoming) < $limit; $i++) {
-        $candidateTs = strtotime("+$i days", $todayTs);
-        $candidateDate = date('Y-m-d', $candidateTs);
-        $shifts = getEmployeeShiftsForDate($pdo, $employeeId, $candidateDate);
-
-        if (!empty($shifts)) {
-            $hoursList = array_map(
-                fn($s) => substr($s['start_time'], 0, 5) . '–' . substr($s['end_time'], 0, 5),
-                $shifts
-            );
-            $upcoming[] = [
-                'date'  => $candidateDate,
-                'label' => getPolishWeekdayName((int)date('N', $candidateTs)) . ', ' . date('d.m.Y', $candidateTs),
-                'hours' => implode(', ', $hoursList)
-            ];
-        }
-    }
-
-    return $upcoming;
-}
-
-function calculateTimeSlots(PDO $pdo, int $employeeId, string $date, int $durationMinutes, int $excludeReservationId = 0): array
-{
-    $shifts = getEmployeeShiftsForDate($pdo, $employeeId, $date);
-    if (empty($shifts)) {
-        return ['shifts' => [], 'slots' => []];
-    }
-
-    $resStmt = $pdo->prepare("
-        SELECT id, start_time, end_time
-        FROM reservations
-        WHERE employee_id = :emp_id
-          AND reservation_date = :r_date
-          AND status != 'anulowana'
-          AND id != :exc_id
-        ORDER BY start_time ASC
-    ");
-    $resStmt->execute([
-        'emp_id' => $employeeId,
-        'r_date' => $date,
-        'exc_id' => $excludeReservationId
-    ]);
-    $existingReservations = $resStmt->fetchAll();
-
-    $today = date('Y-m-d');
-    $nowMinutes = timeToMinutes(date('H:i'));
-    $slots = [];
-    $stepMinutes = 15;
-
-    foreach ($shifts as $shift) {
-        $shiftStartMin = timeToMinutes($shift['start_time']);
-        $shiftEndMin = timeToMinutes($shift['end_time']);
-
-        for ($slotStart = $shiftStartMin; $slotStart + $durationMinutes <= $shiftEndMin; $slotStart += $stepMinutes) {
-            $slotEnd = $slotStart + $durationMinutes;
-            $slotStartStr = minutesToTime($slotStart);
-            $slotEndStr = minutesToTime($slotEnd);
-            $status = 'available';
-            $reason = 'Wolny termin';
-
-            if ($date < $today || ($date === $today && $slotStart <= $nowMinutes)) {
-                $status = 'past';
-                $reason = 'Termin minął';
-            } else {
-                foreach ($existingReservations as $res) {
-                    $resStart = timeToMinutes($res['start_time']);
-                    $resEnd = timeToMinutes($res['end_time']);
-
-                    if ($slotStart < $resEnd && $slotEnd > $resStart) {
-                        $status = 'conflict';
-                        $reason = 'Zajęte (' . substr($res['start_time'], 0, 5) . '–' . substr($res['end_time'], 0, 5) . ')';
-                        break;
-                    }
-                }
-            }
-
-            $slots[] = [
-                'start'  => $slotStartStr,
-                'end'    => $slotEndStr,
-                'status' => $status,
-                'reason' => $reason
-            ];
-        }
-    }
-
-    $formattedShifts = array_map(
-        fn($s) => substr($s['start_time'], 0, 5) . ' – ' . substr($s['end_time'], 0, 5),
-        $shifts
-    );
-
-    return [
-        'shifts' => $formattedShifts,
-        'slots'  => $slots
-    ];
-}
+$emailPreview = null;
 
 if (isset($_GET['ajax'])) {
     header('Content-Type: application/json; charset=utf-8');
@@ -221,6 +43,7 @@ if (isset($_GET['ajax'])) {
         foreach ($empList as &$emp) {
             $emp['employee_id'] = (int)$emp['employee_id'];
             $emp['upcoming_dates'] = getEmployeeUpcomingDates($pdo, $emp['employee_id'], 8);
+            $emp['calendar_rules'] = getEmployeeCalendarRules($pdo, $emp['employee_id']);
         }
         unset($emp);
 
@@ -274,6 +97,15 @@ if (isset($_GET['ajax'])) {
     exit;
 }
 
+$userStmt = $pdo->prepare('SELECT name, surname, email, phone, role, created_at FROM users WHERE id = :id');
+$userStmt->execute(['id' => $userId]);
+$user = $userStmt->fetch();
+
+// Liczba zrealizowanych wizyt klienta (do funkcji SQL fn_discount_price)
+$completedCountStmt = $pdo->prepare("SELECT COUNT(*) FROM reservations WHERE user_id = :uid AND status = 'zrealizowana'");
+$completedCountStmt->execute(['uid' => $userId]);
+$completedVisitsCount = (int)$completedCountStmt->fetchColumn();
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $action = $_POST['action'] ?? '';
 
@@ -283,6 +115,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $reservationDate = trim($_POST['reservation_date'] ?? '');
         $startTimeInput = trim($_POST['start_time'] ?? '');
         $comment = trim($_POST['comment'] ?? '');
+        $sendEmail = isset($_POST['send_email_confirmation']);
 
         $dateObj = \DateTime::createFromFormat('Y-m-d', $reservationDate);
         $validDate = $dateObj && $dateObj->format('Y-m-d') === $reservationDate;
@@ -293,8 +126,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         } elseif (mb_strlen($comment) > 500) {
             $errorMsg = 'Uwagi do rezerwacji mogą mieć maksymalnie 500 znaków.';
         } else {
+            // Wykorzystanie funkcji bazodanowych fn_discount_price oraz fn_calculate_end_time
             $verifyStmt = $pdo->prepare('
                 SELECT s.id AS service_id, s.name AS service_name, s.duration, s.price,
+                       fn_discount_price(s.price, :completed_cnt) AS discounted_price,
+                       fn_calculate_end_time(:start_t, s.duration) AS calculated_end_time,
                        e.id AS employee_id, u.name AS emp_name, u.surname AS emp_surname
                 FROM services s
                 JOIN employee_services es ON es.service_id = s.id
@@ -306,7 +142,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                   AND e.active = 1
                   AND u.active = 1
             ');
-            $verifyStmt->execute(['srv_id' => $serviceId, 'emp_id' => $employeeId]);
+            $verifyStmt->execute([
+                'completed_cnt' => $completedVisitsCount,
+                'start_t'       => $startTimeInput . ':00',
+                'srv_id'        => $serviceId,
+                'emp_id'        => $employeeId
+            ]);
             $verified = $verifyStmt->fetch();
 
             if (!$verified) {
@@ -320,7 +161,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $errorMsg = 'Czas zakończenia zabiegu wykracza poza dobę.';
                 } else {
                     $startTimeSql = minutesToTime($startMin) . ':00';
-                    $endTimeSql = minutesToTime($endMin) . ':00';
+                    $endTimeSql = $verified['calculated_end_time'];
+                    $finalPrice = (float)$verified['discounted_price'];
                     $today = date('Y-m-d');
                     $nowTimeSql = date('H:i:s');
 
@@ -343,6 +185,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                 $errorMsg = 'Wybrany przedział czasowy (' . substr($startTimeSql, 0, 5) . ' – ' . substr($endTimeSql, 0, 5) . ') wykracza poza godziny pracy fizjoterapeuty.';
                             } else {
                                 try {
+                                    // TRANSAKCJA z blokadą SELECT ... FOR UPDATE (ochrona przed podwójną rezerwacją)
                                     $pdo->beginTransaction();
 
                                     $conflictStmt = $pdo->prepare("
@@ -365,7 +208,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                                     if ($conflict) {
                                         $pdo->rollBack();
-                                        $errorMsg = 'Wybrany termin (' . substr($startTimeSql, 0, 5) . ' – ' . substr($endTimeSql, 0, 5) . ') koliduje z inną rezerwacją (' . substr($conflict['start_time'], 0, 5) . ' – ' . substr($conflict['end_time'], 0, 5) . '). Wybierz inną godzinę.';
+                                        $errorMsg = 'Wybrany termin (' . substr($startTimeSql, 0, 5) . ' – ' . substr($endTimeSql, 0, 5) . ') koliduje z inną rezerwacją (' . substr($conflict['start_time'], 0, 5) . ' – ' . substr($conflict['end_time'], 0, 5) . ').';
                                     } else {
                                         $clientConflictStmt = $pdo->prepare("
                                             SELECT id, start_time, end_time
@@ -390,8 +233,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                             $errorMsg = 'Masz już inną własną rezerwację w tym samym czasie (' . substr($clientConflict['start_time'], 0, 5) . ' – ' . substr($clientConflict['end_time'], 0, 5) . ').';
                                         } else {
                                             $insertStmt = $pdo->prepare("
-                                                INSERT INTO reservations (user_id, employee_id, service_id, reservation_date, start_time, end_time, status, comment)
-                                                VALUES (:u_id, :emp_id, :srv_id, :r_date, :start_t, :end_t, 'oczekująca', :comment)
+                                                INSERT INTO reservations (user_id, employee_id, service_id, reservation_date, start_time, end_time, final_price, status, comment)
+                                                VALUES (:u_id, :emp_id, :srv_id, :r_date, :start_t, :end_t, :f_price, 'oczekująca', :comment)
                                             ");
                                             $insertStmt->execute([
                                                 'u_id'    => $userId,
@@ -400,11 +243,35 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                                 'r_date'  => $reservationDate,
                                                 'start_t' => $startTimeSql,
                                                 'end_t'   => $endTimeSql,
+                                                'f_price' => $finalPrice,
                                                 'comment' => $comment !== '' ? $comment : null
                                             ]);
 
+                                            $newReservationId = (int)$pdo->lastInsertId();
                                             $pdo->commit();
-                                            $successMsg = 'Rezerwacja na zabieg „' . $verified['service_name'] . '” w dniu ' . $reservationDate . ' (' . substr($startTimeSql, 0, 5) . ' – ' . substr($endTimeSql, 0, 5) . ') została pomyślnie zapisana!';
+
+                                            if ($sendEmail) {
+                                                $mailBody = "Dzień dobry {$user['name']} {$user['surname']}!\n\n"
+                                                    . "Potwierdzamy przyjęcie zamówienia wizyty #{$newReservationId} w serwisie FizjoMed:\n"
+                                                    . "- Usługa: {$verified['service_name']}\n"
+                                                    . "- Specjalista: {$verified['emp_name']} {$verified['emp_surname']}\n"
+                                                    . "- Data wizyty: {$reservationDate}\n"
+                                                    . "- Godzina: " . substr($startTimeSql, 0, 5) . " - " . substr($endTimeSql, 0, 5) . "\n"
+                                                    . "- Koszt wizyty: " . number_format($finalPrice, 2, ',', ' ') . " zł\n"
+                                                    . "- Status: oczekująca na potwierdzenie\n\n"
+                                                    . "Do zobaczenia w gabinecie!";
+                                                sendAppEmail(
+                                                    $pdo,
+                                                    $user['email'],
+                                                    'Potwierdzenie zamówienia wizyty #' . $newReservationId . ' - FizjoMed',
+                                                    $mailBody,
+                                                    'reservation'
+                                                );
+                                                $emailPreview = consumeEmailPreview();
+                                            }
+
+                                            $successMsg = 'Zamówienie wizyty #' . $newReservationId . ' na zabieg „' . $verified['service_name'] . '” w dniu ' . $reservationDate . ' (' . substr($startTimeSql, 0, 5) . ' – ' . substr($endTimeSql, 0, 5) . ') zostało zapisane!'
+                                                . ($sendEmail ? ' Wysłano również potwierdzenie na e-mail.' : '');
                                             $_GET['service_id'] = null;
                                             $_GET['employee_id'] = null;
                                             $_GET['date'] = null;
@@ -443,6 +310,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $errorMsg = 'Można anulować wyłącznie przyszłe rezerwacje.';
         } else {
             try {
+                // Aktualizacja statusu uruchamia automatycznie WYZWALACZ trg_after_reservation_status_update
                 $cancelStmt = $pdo->prepare("UPDATE reservations SET status = 'anulowana' WHERE id = :id AND user_id = :u_id");
                 $cancelStmt->execute(['id' => $reservationId, 'u_id' => $userId]);
                 $successMsg = 'Twoja rezerwacja #' . $reservationId . ' została anulowana.';
@@ -460,10 +328,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $validTime = (bool)preg_match('/^([01][0-9]|2[0-3]):[0-5][0-9]$/', $newTime);
 
         $checkStmt = $pdo->prepare('
-            SELECT r.*, s.duration, s.name AS service_name, s.active AS service_active, e.active AS emp_active
+            SELECT r.*, s.duration, s.name AS service_name
             FROM reservations r
             JOIN services s ON r.service_id = s.id
-            JOIN employees e ON r.employee_id = e.id
             WHERE r.id = :id AND r.user_id = :u_id
         ');
         $checkStmt->execute(['id' => $reservationId, 'u_id' => $userId]);
@@ -544,6 +411,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                 'id'      => $reservationId,
                                 'u_id'    => $userId
                             ]);
+
                             $pdo->commit();
                             $successMsg = 'Termin rezerwacji #' . $reservationId . ' został zmieniony na ' . $newDate . ' (' . substr($startTimeSql, 0, 5) . ' – ' . substr($endTimeSql, 0, 5) . ').';
                         }
@@ -578,7 +446,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 ]);
 
                 $_SESSION['name'] = $name;
-                $successMsg = 'Dane profilu zostały zaktualizowane.';
+                $user['name'] = $name;
+                $user['surname'] = $surname;
+                $user['phone'] = $phone ?: null;
+                $successMsg = 'Dane Twojego konta zostały zaktualizowane.';
             } catch (\PDOException $e) {
                 $errorMsg = 'Błąd podczas aktualizacji profilu.';
             }
@@ -615,35 +486,28 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
-$userStmt = $pdo->prepare('SELECT name, surname, email, phone, role, created_at FROM users WHERE id = :id');
-$userStmt->execute(['id' => $userId]);
-$user = $userStmt->fetch();
-
-$activeServices = $pdo->query('
-    SELECT s.id, s.name, s.description, s.duration, s.price, c.name AS category_name
-    FROM services s
-    JOIN service_categories c ON s.category_id = c.id
-    WHERE s.active = 1
-    ORDER BY c.name ASC, s.name ASC
-')->fetchAll();
+// Pobranie aktywnych usług wraz z ceną wyliczoną funkcją bazodanową fn_discount_price
+$srvStmt = $pdo->prepare('
+    SELECT id, name, description, duration, price, category_name, specialists_count,
+           fn_discount_price(price, :completed_cnt) AS discounted_price
+    FROM v_services_offer
+    WHERE active = 1 AND specialists_count > 0
+    ORDER BY category_name ASC, name ASC
+');
+$srvStmt->execute(['completed_cnt' => $completedVisitsCount]);
+$activeServices = $srvStmt->fetchAll();
 
 $preselectedServiceId = (int)($_POST['service_id'] ?? $_GET['service_id'] ?? 0);
 $preselectedEmployeeId = (int)($_POST['employee_id'] ?? $_GET['employee_id'] ?? 0);
 $preselectedDate = trim($_POST['reservation_date'] ?? $_GET['date'] ?? '');
 $preselectedTime = trim($_POST['start_time'] ?? '');
 
+// Pobranie zamówień klienta z WIDOKU SQL v_reservations_details
 $myReservationsStmt = $pdo->prepare('
-    SELECT r.*,
-           s.name AS service_name, s.duration AS service_duration, s.price AS service_price,
-           c.name AS category_name,
-           u_emp.name AS emp_name, u_emp.surname AS emp_surname
-    FROM reservations r
-    JOIN services s ON r.service_id = s.id
-    JOIN service_categories c ON s.category_id = c.id
-    JOIN employees e ON r.employee_id = e.id
-    JOIN users u_emp ON e.user_id = u_emp.id
-    WHERE r.user_id = :u_id
-    ORDER BY r.reservation_date DESC, r.start_time DESC
+    SELECT *
+    FROM v_reservations_details
+    WHERE user_id = :u_id
+    ORDER BY reservation_date DESC, start_time DESC
 ');
 $myReservationsStmt->execute(['u_id' => $userId]);
 $allMyReservations = $myReservationsStmt->fetchAll();
@@ -680,7 +544,7 @@ function getStatusBadgeClass(string $status): string
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Panel Pacjenta - Gabinet Fizjoterapii</title>
+    <title>Panel Klienta - Gabinet FizjoMed</title>
     <link rel="stylesheet" href="../css/style.css">
 </head>
 <body>
@@ -691,11 +555,12 @@ function getStatusBadgeClass(string $status): string
                 <span>Fizjo<strong>Med</strong></span>
             </a>
             <nav class="header-nav">
-                <span class="user-greeting">Pacjent: <strong><?php echo htmlspecialchars($user['name'] . ' ' . $user['surname']); ?></strong></span>
+                <span class="user-greeting">Klient: <strong><?php echo htmlspecialchars($user['name'] . ' ' . $user['surname']); ?></strong></span>
                 <a href="index.php#oferta" class="btn btn-outline btn-sm">Oferta usług</a>
-                <a href="#rezerwacja" class="btn btn-primary btn-sm">Nowa rezerwacja</a>
-                <a href="#moje-wizyty" class="btn btn-outline btn-sm">Moje wizyty (<?php echo count($upcomingReservations); ?>)</a>
-                <a href="#moje-konto" class="btn btn-outline btn-sm">Moje konto</a>
+                <a href="#rezerwacja" class="btn btn-primary btn-sm">Zamów usługę</a>
+                <a href="#moje-wizyty" class="btn btn-outline btn-sm">Moje zamówienia (<?php echo count($upcomingReservations); ?>)</a>
+                <a href="#historia" class="btn btn-outline btn-sm">Historia</a>
+                <a href="#moje-konto" class="btn btn-outline btn-sm">Moje dane</a>
                 <a href="logout.php" class="btn btn-danger btn-sm">Wyloguj się</a>
             </nav>
         </div>
@@ -703,9 +568,17 @@ function getStatusBadgeClass(string $status): string
 
     <main class="panel-container">
         <div class="panel-welcome">
-            <div class="badge-role badge-client">Strefa Pacjenta</div>
-            <h1>Panel Pacjenta i Rezerwacja Wizyt</h1>
-            <p>Witaj, <?php echo htmlspecialchars($user['name'] . ' ' . $user['surname']); ?>! Umów nowy zabieg, zarządzaj nadchodzącymi wizytami lub edytuj dane konta.</p>
+            <div class="badge-role badge-client">Strefa Klienta</div>
+            <h1>Panel Klienta – Zamawianie Usług i Historia Wizyt</h1>
+            <p>
+                Witaj, <?php echo htmlspecialchars($user['name'] . ' ' . $user['surname']); ?>!
+                Zrealizowane wizyty: <strong><?php echo $completedVisitsCount; ?></strong>.
+                <?php if ($completedVisitsCount >= 3): ?>
+                    🎉 Posiadasz aktywny <strong>rabat stałego klienta -10%</strong> na wszystkie zamawiane usługi!
+                <?php else: ?>
+                    Do odblokowania stałego rabatu <strong>-10%</strong> brakuje Ci jeszcze <strong><?php echo 3 - $completedVisitsCount; ?></strong> zrealizowanych wizyt.
+                <?php endif; ?>
+            </p>
         </div>
 
         <?php if (!empty($errorMsg)): ?>
@@ -718,19 +591,26 @@ function getStatusBadgeClass(string $status): string
             <div class="alert alert-success">
                 <?php echo htmlspecialchars($successMsg); ?>
             </div>
+            <?php if ($emailPreview): ?>
+                <div class="detail-block mb-3" style="font-size:0.85rem;">
+                    <h4>📧 Wysłane potwierdzenie zamówienia na e-mail (<?php echo htmlspecialchars($emailPreview['to']); ?>)</h4>
+                    <p><strong>Temat:</strong> <?php echo htmlspecialchars($emailPreview['subject']); ?></p>
+                    <pre style="white-space:pre-wrap; font-family:inherit; margin-top:0.5rem; background:#fff; padding:0.65rem; border-radius:6px; border:1px solid #e2e8f0;"><?php echo htmlspecialchars($emailPreview['message']); ?></pre>
+                </div>
+            <?php endif; ?>
         <?php endif; ?>
 
         <section id="rezerwacja" class="card mb-3">
             <div class="card-header">
-                <h2>Nowa Rezerwacja Zabiegu</h2>
-                <span class="text-muted" style="font-size:0.85rem;">Kolejność: usługa &rarr; pracownik &rarr; data &rarr; godzina &rarr; potwierdzenie</span>
+                <h2>Zamów Usługę / Umów Wizytę</h2>
+                <span class="text-muted" style="font-size:0.85rem;">Kolejność: usługa &rarr; specjalista &rarr; kalendarz &rarr; godzina &rarr; potwierdzenie</span>
             </div>
             <div class="card-body">
                 <div class="wizard-stepper">
                     <div class="wizard-step-indicator active" id="ind-step-1">1. Wybór usługi</div>
-                    <div class="wizard-step-indicator" id="ind-step-2">2. Fizjoterapeuta</div>
-                    <div class="wizard-step-indicator" id="ind-step-3">3. Data wizyty</div>
-                    <div class="wizard-step-indicator" id="ind-step-4">4. Dostępna godzina</div>
+                    <div class="wizard-step-indicator" id="ind-step-2">2. Specjalista</div>
+                    <div class="wizard-step-indicator" id="ind-step-3">3. Kalendarz</div>
+                    <div class="wizard-step-indicator" id="ind-step-4">4. Godzina</div>
                     <div class="wizard-step-indicator" id="ind-step-5">5. Potwierdzenie</div>
                 </div>
 
@@ -747,24 +627,34 @@ function getStatusBadgeClass(string $status): string
                     <div class="wizard-section" id="step-1-section">
                         <div class="wizard-section-title">
                             <span class="step-badge">1</span>
-                            <span>Wybierz usługę / zabieg fizjoterapeutyczny</span>
+                            <span>Wybierz usługę z oferty</span>
                         </div>
                         <?php if (empty($activeServices)): ?>
-                            <p class="text-muted">Brak aktywnych usług w ofercie gabinetu.</p>
+                            <p class="text-muted">Brak aktywnych usług z przypisanym specjalistą.</p>
                         <?php else: ?>
                             <div class="choice-grid" id="services-choice-grid">
                                 <?php foreach ($activeServices as $srv): ?>
-                                    <?php $isSelectedSrv = ((int)$srv['id'] === $preselectedServiceId); ?>
+                                    <?php
+                                    $isSelectedSrv = ((int)$srv['id'] === $preselectedServiceId);
+                                    $basePrice = (float)$srv['price'];
+                                    $discPrice = (float)$srv['discounted_price'];
+                                    $hasDiscount = ($discPrice < $basePrice);
+                                    ?>
                                     <div class="choice-card service-choice <?php echo $isSelectedSrv ? 'selected' : ''; ?>"
                                          data-id="<?php echo (int)$srv['id']; ?>"
                                          data-name="<?php echo htmlspecialchars($srv['name']); ?>"
                                          data-duration="<?php echo (int)$srv['duration']; ?>"
-                                         data-price="<?php echo number_format((float)$srv['price'], 2, ',', ' '); ?>">
+                                         data-price="<?php echo number_format($discPrice, 2, ',', ' '); ?>">
                                         <div class="choice-title"><?php echo htmlspecialchars($srv['name']); ?></div>
                                         <div class="choice-sub"><?php echo htmlspecialchars($srv['category_name']); ?></div>
                                         <div class="choice-sub mt-2">
                                             ⏱ <strong><?php echo (int)$srv['duration']; ?> min</strong> &nbsp;|&nbsp;
-                                            💳 <strong><?php echo number_format((float)$srv['price'], 2, ',', ' '); ?> zł</strong>
+                                            <?php if ($hasDiscount): ?>
+                                                <span style="text-decoration:line-through; color:#94a3b8;"><?php echo number_format($basePrice, 2, ',', ' '); ?> zł</span>
+                                                <strong style="color:#0d9488;"><?php echo number_format($discPrice, 2, ',', ' '); ?> zł (-10%)</strong>
+                                            <?php else: ?>
+                                                💳 <strong><?php echo number_format($discPrice, 2, ',', ' '); ?> zł</strong>
+                                            <?php endif; ?>
                                         </div>
                                     </div>
                                 <?php endforeach; ?>
@@ -775,7 +665,7 @@ function getStatusBadgeClass(string $status): string
                     <div class="wizard-section disabled-step" id="step-2-section">
                         <div class="wizard-section-title">
                             <span class="step-badge">2</span>
-                            <span>Wybierz fizjoterapeutę wykonującego zabieg</span>
+                            <span>Wybierz pracownika wykonującego zabieg</span>
                         </div>
                         <div id="employees-container">
                             <p class="text-muted">Najpierw wybierz usługę w kroku 1, aby zobaczyć dostępnych specjalistów.</p>
@@ -785,18 +675,48 @@ function getStatusBadgeClass(string $status): string
                     <div class="wizard-section disabled-step" id="step-3-section">
                         <div class="wizard-section-title">
                             <span class="step-badge">3</span>
-                            <span>Wybierz datę wizyty</span>
+                            <span>Wybierz datę wizyty z graficznego kalendarza</span>
                         </div>
-                        <div id="date-selection-area">
-                            <div class="form-row" style="align-items:center;">
-                                <div class="form-group" style="max-width:280px; margin-bottom:0;">
-                                    <label for="reservation_date">Data wizyty *</label>
+                        <div id="date-selection-area" class="calendar-layout">
+                            <div class="calendar-widget">
+                                <div class="calendar-header">
+                                    <button type="button" class="calendar-nav-btn" id="cal-prev-btn" disabled>&larr; Poprzedni</button>
+                                    <div class="calendar-title" id="cal-month-title">Kalendarz dyżurów</div>
+                                    <button type="button" class="calendar-nav-btn" id="cal-next-btn" disabled>Następny &rarr;</button>
+                                </div>
+                                <div class="calendar-weekdays">
+                                    <div>Pon</div>
+                                    <div>Wt</div>
+                                    <div>Śr</div>
+                                    <div>Czw</div>
+                                    <div>Pt</div>
+                                    <div>Sob</div>
+                                    <div>Nd</div>
+                                </div>
+                                <div class="calendar-grid" id="calendar-days-grid">
+                                    <div class="text-muted" style="grid-column: 1 / -1; text-align:center; padding: 1.5rem 0; font-size:0.88rem;">
+                                        Wybierz fizjoterapeutę w kroku 2, aby wyświetlić kalendarz jego dyżurów.
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div>
+                                <div class="slot-legend mb-3">
+                                    <span><i class="legend-dot" style="background:#0d9488;"></i>Dzień dyżuru (dostępny)</span>
+                                    <span><i class="legend-dot" style="background:#0f766e;"></i>Wybrana data</span>
+                                    <span><i class="legend-dot" style="background:#cbd5e1;"></i>Brak dyżuru / dzień wolny</span>
+                                </div>
+
+                                <div class="form-group">
+                                    <label for="reservation_date">Wybrana data wizyty *</label>
                                     <input type="date" id="reservation_date" name="reservation_date" class="form-control"
+                                           style="max-width:260px;"
                                            min="<?php echo date('Y-m-d'); ?>"
                                            value="<?php echo htmlspecialchars($preselectedDate); ?>" disabled required>
                                 </div>
-                                <div style="flex:1;">
-                                    <label>Najbliższe dni dyżurów wybranego fizjoterapeuty (kliknij, aby wybrać):</label>
+
+                                <div>
+                                    <label>Szybki wybór najbliższych dostępnych dni:</label>
                                     <div id="upcoming-dates-chips" class="date-chips">
                                         <span class="text-muted" style="font-size:0.85rem;">Wybierz fizjoterapeutę w kroku 2.</span>
                                     </div>
@@ -811,7 +731,7 @@ function getStatusBadgeClass(string $status): string
                             <span>Wybierz dostępną godzinę</span>
                         </div>
                         <div id="slots-info-bar" class="text-muted mb-2" style="font-size:0.88rem;">
-                            Wybierz fizjoterapeutę oraz datę, aby wyznaczyć dostępne godziny.
+                            Wybierz fizjoterapeutę oraz datę w kalendarzu, aby wyznaczyć dostępne godziny.
                         </div>
                         <div id="slots-container"></div>
                     </div>
@@ -819,17 +739,17 @@ function getStatusBadgeClass(string $status): string
                     <div class="wizard-section disabled-step" id="step-5-section">
                         <div class="wizard-section-title">
                             <span class="step-badge">5</span>
-                            <span>Potwierdzenie rezerwacji</span>
+                            <span>Podsumowanie i potwierdzenie zamówienia</span>
                         </div>
 
                         <div class="summary-box">
                             <div class="summary-grid">
                                 <div class="summary-item">
-                                    <span>Wybrany zabieg</span>
+                                    <span>Wybrana usługa</span>
                                     <strong id="sum-service">—</strong>
                                 </div>
                                 <div class="summary-item">
-                                    <span>Fizjoterapeuta</span>
+                                    <span>Specjalista</span>
                                     <strong id="sum-employee">—</strong>
                                 </div>
                                 <div class="summary-item">
@@ -837,24 +757,31 @@ function getStatusBadgeClass(string $status): string
                                     <strong id="sum-date">—</strong>
                                 </div>
                                 <div class="summary-item">
-                                    <span>Godzina (przedział)</span>
+                                    <span>Godzina</span>
                                     <strong id="sum-time">—</strong>
                                 </div>
                                 <div class="summary-item">
-                                    <span>Czas trwania i koszt</span>
+                                    <span>Czas trwania i cena</span>
                                     <strong id="sum-price">—</strong>
                                 </div>
                             </div>
                         </div>
 
                         <div class="form-group">
-                            <label for="comment">Dodatkowe informacje dla fizjoterapeuty (opcjonalnie)</label>
+                            <label for="comment">Uwagi do zamówienia / informacje dla specjalisty (opcjonalnie)</label>
                             <textarea id="comment" name="comment" class="form-control" rows="2" maxlength="500"
-                                      placeholder="np. ból odcinka lędźwiowego, stan po urazie kolana..."></textarea>
+                                      placeholder="np. ból odcinka lędźwiowego, stan po urazie..."></textarea>
+                        </div>
+
+                        <div class="form-group">
+                            <label style="font-weight:normal; display:flex; align-items:center; gap:0.5rem; cursor:pointer;">
+                                <input type="checkbox" name="send_email_confirmation" value="1" checked>
+                                <span>Wyślij potwierdzenie zamówienia na mój adres e-mail (<?php echo htmlspecialchars($user['email']); ?>)</span>
+                            </label>
                         </div>
 
                         <button type="submit" id="confirm-reservation-btn" class="btn btn-primary" disabled>
-                            Potwierdzam i zapisuję rezerwację
+                            Zamawiam i potwierdzam wizytę
                         </button>
                     </div>
                 </form>
@@ -863,8 +790,8 @@ function getStatusBadgeClass(string $status): string
 
         <section id="moje-wizyty" class="card mt-4">
             <div class="card-header">
-                <h2>Nadchodzące Wizyty (<?php echo count($upcomingReservations); ?>)</h2>
-                <span class="text-muted" style="font-size:0.85rem;">Możesz anulować lub przełożyć własną przyszłą rezerwację</span>
+                <h2>Nadchodzące Zamówienia / Wizyty (<?php echo count($upcomingReservations); ?>)</h2>
+                <span class="text-muted" style="font-size:0.85rem;">Możesz anulować lub przełożyć własną przyszłą wizytę</span>
             </div>
             <div class="card-body">
                 <div class="table-container">
@@ -872,11 +799,11 @@ function getStatusBadgeClass(string $status): string
                         <thead>
                             <tr>
                                 <th>ID</th>
-                                <th>Usługa / Zabieg</th>
-                                <th>Fizjoterapeuta</th>
+                                <th>Usługa</th>
+                                <th>Specjalista</th>
                                 <th>Data</th>
                                 <th>Godzina</th>
-                                <th>Cena</th>
+                                <th>Koszt</th>
                                 <th>Status</th>
                                 <th>Akcje</th>
                             </tr>
@@ -904,7 +831,7 @@ function getStatusBadgeClass(string $status): string
                                         <td><?php echo htmlspecialchars($res['emp_name'] . ' ' . $res['emp_surname']); ?></td>
                                         <td><strong><?php echo htmlspecialchars($res['reservation_date']); ?></strong></td>
                                         <td><?php echo htmlspecialchars(substr($res['start_time'], 0, 5) . ' – ' . substr($res['end_time'], 0, 5)); ?></td>
-                                        <td><strong><?php echo number_format((float)$res['service_price'], 2, ',', ' '); ?> zł</strong></td>
+                                        <td><strong><?php echo number_format((float)$res['final_price'], 2, ',', ' '); ?> zł</strong></td>
                                         <td>
                                             <span class="status-badge <?php echo getStatusBadgeClass($res['status']); ?>">
                                                 <?php echo htmlspecialchars($res['status']); ?>
@@ -920,7 +847,7 @@ function getStatusBadgeClass(string $status): string
                                                       onsubmit="return confirm('Czy na pewno chcesz anulować tę wizytę?');">
                                                     <input type="hidden" name="action" value="cancel_reservation">
                                                     <input type="hidden" name="reservation_id" value="<?php echo (int)$res['id']; ?>">
-                                                    <button type="submit" class="btn btn-danger btn-sm">Anuluj wizytę</button>
+                                                    <button type="submit" class="btn btn-danger btn-sm">Anuluj</button>
                                                 </form>
                                             </div>
 
@@ -940,7 +867,7 @@ function getStatusBadgeClass(string $status): string
                                                                style="width:auto; padding:0.3rem 0.5rem; font-size:0.82rem;"
                                                                step="900"
                                                                value="<?php echo htmlspecialchars(substr($res['start_time'], 0, 5)); ?>" required>
-                                                        <button type="submit" class="btn btn-primary btn-sm">Zapisz nowy termin</button>
+                                                        <button type="submit" class="btn btn-primary btn-sm">Zapisz termin</button>
                                                     </div>
                                                 </form>
                                             </div>
@@ -954,9 +881,9 @@ function getStatusBadgeClass(string $status): string
             </div>
         </section>
 
-        <section class="card mt-4">
+        <section id="historia" class="card mt-4">
             <div class="card-header">
-                <h2>Historia oraz Anulowane Wizyty (<?php echo count($pastOrCancelledReservations); ?>)</h2>
+                <h2>Historia Zamówień (<?php echo count($pastOrCancelledReservations); ?>)</h2>
             </div>
             <div class="card-body">
                 <div class="table-container">
@@ -964,8 +891,8 @@ function getStatusBadgeClass(string $status): string
                         <thead>
                             <tr>
                                 <th>ID</th>
-                                <th>Usługa / Zabieg</th>
-                                <th>Fizjoterapeuta</th>
+                                <th>Usługa</th>
+                                <th>Specjalista</th>
                                 <th>Data</th>
                                 <th>Godzina</th>
                                 <th>Cena</th>
@@ -975,7 +902,7 @@ function getStatusBadgeClass(string $status): string
                         <tbody>
                             <?php if (empty($pastOrCancelledReservations)): ?>
                                 <tr>
-                                    <td colspan="7" class="text-center text-muted">Brak zakończonych lub anulowanych rezerwacji.</td>
+                                    <td colspan="7" class="text-center text-muted">Brak zakończonych lub anulowanych zamówień w historii.</td>
                                 </tr>
                             <?php else: ?>
                                 <?php foreach ($pastOrCancelledReservations as $res): ?>
@@ -988,7 +915,7 @@ function getStatusBadgeClass(string $status): string
                                         <td><?php echo htmlspecialchars($res['emp_name'] . ' ' . $res['emp_surname']); ?></td>
                                         <td><?php echo htmlspecialchars($res['reservation_date']); ?></td>
                                         <td><?php echo htmlspecialchars(substr($res['start_time'], 0, 5) . ' – ' . substr($res['end_time'], 0, 5)); ?></td>
-                                        <td><?php echo number_format((float)$res['service_price'], 2, ',', ' '); ?> zł</td>
+                                        <td><?php echo number_format((float)$res['final_price'], 2, ',', ' '); ?> zł</td>
                                         <td>
                                             <span class="status-badge <?php echo getStatusBadgeClass($res['status']); ?>">
                                                 <?php echo htmlspecialchars($res['status']); ?>
@@ -1006,7 +933,7 @@ function getStatusBadgeClass(string $status): string
         <section id="moje-konto" class="panel-grid mt-4">
             <div class="card">
                 <div class="card-header">
-                    <h2>Moje Konto - Edycja Profilu</h2>
+                    <h2>Moje Dane – Edycja Profilu</h2>
                 </div>
                 <div class="card-body">
                     <form method="POST" action="client_panel.php#moje-konto">
@@ -1040,7 +967,7 @@ function getStatusBadgeClass(string $status): string
 
             <div class="card">
                 <div class="card-header">
-                    <h2>Bezpieczeństwo - Zmiana Hasła</h2>
+                    <h2>Bezpieczeństwo – Zmiana Hasła</h2>
                 </div>
                 <div class="card-body">
                     <form method="POST" action="client_panel.php#moje-konto">
