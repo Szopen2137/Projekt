@@ -1,37 +1,57 @@
 # System Rezerwacji Usług – Gabinet Fizjoterapii FizjoMed
 
-Kompletna aplikacja webowa zrealizowana w technologiach **PHP 8+ (PDO)**, **MySQL 8+ / MariaDB**, **HTML5**, **CSS3** oraz **JavaScript (AJAX / Fetch API)**. Projekt umożliwia filtrowanie usług wg kategorii, dostępności i kalendarza, rejestrację i reset hasła klienta, zamawianie wizyt z opcjonalnym potwierdzeniem e-mail oraz zarządzanie placówką przez interfejs zaplecza zależny od uprawnień (Pracownik / Administrator).
+🌐 **Wersja online (live):** [https://fizjo.dziadu.dev/](https://fizjo.dziadu.dev/)
+
+## Autorzy projektu
+- **Alan Ossoliński** – [@rudyk0607](https://github.com/rudyk0607)
+- **Szymon Trojanek** – [@Szopen2137](https://github.com/Szopen2137)
+
+---
+
+## Opis systemu
+Kompletna aplikacja webowa wspomagająca obsługę gabinetu fizjoterapii i rezerwację wizyt online. Zrealizowana w technologiach **PHP 8+ (PDO)**, **MySQL 8+ / MariaDB**, **HTML5**, **CSS3** oraz **JavaScript (AJAX / Fetch API)**.
+
+System obsługuje trzy role użytkowników:
+- **Klient (Pacjent)** – przegląda ofertę, rezerwuje wizyty, zarządza profilem oraz przekłada lub anuluje nadchodzące wizyty.
+- **Pracownik (Fizjoterapeuta)** – obsługuje własne wizyty, zmienia ich statusy i zarządza grafikiem dyżurów.
+- **Administrator** – zarządza klientami, kategoriami, usługami, personelem, dostępnością placówki i rezerwacjami.
+
+## Zastosowane technologie i bezpieczeństwo
+- **Backend:** PHP 8+ z PDO i przygotowanymi zapytaniami.
+- **Baza danych:** MySQL / MariaDB, relacyjny schemat z kodowaniem `utf8mb4`.
+- **Frontend:** HTML5, CSS3 i JavaScript ES6+ z Fetch API / AJAX.
+- Hasła są haszowane przez `password_hash()` i weryfikowane przez `password_verify()`; identyfikator sesji jest regenerowany przy logowaniu.
+- Dane wyjściowe są filtrowane przez `htmlspecialchars()`, a operacje sprawdzają role i uprawnienia do zasobów.
 
 ---
 
 ## Najważniejsze funkcjonalności
 
-### Strefa Publiczna i Klienta
-- **Filtrowanie oferty (`public/index.php`):** Filtrowanie usług wg **kategorii**, **dostępności** oraz bezpośredni **wybór dnia z kalendarza** z przeliczeniem wolnych godzin w wybranym dniu.
-- **Wymóg rejestracji przed zamówieniem:** Gość niezalogowany nie może zamówić usługi bez założenia konta i zalogowania.
-- **Rejestracja, powiadomienia e-mail i reset hasła:** Rejestracja z wysyłką potwierdzenia e-mail (`register.php`), odzyskiwanie zapomnianego hasła przez token jednorazowy (`forgot_password.php`, `reset_password.php`) oraz opcjonalne potwierdzenie zamówienia mailem.
-- **5-etapowy kreator rezerwacji z graficznym kalendarzem (`client_panel.php`):** Dynamiczny wybór `usługa -> specjalista -> kalendarz -> godzina -> potwierdzenie` bez przeładowywania strony.
-- **Konto klienta i historia zamówień:** Edycja własnych danych osobowych, zmiana hasła, historia zrealizowanych/anulowanych zamówień, przekładanie i anulowanie przyszłych wizyt oraz automatyczny **rabat stałego klienta -10%** (od 3 zrealizowanych wizyt).
+### Strefa publiczna i klienta
+- **Filtrowanie oferty (`public/index.php`):** Filtrowanie usług według kategorii, dostępności i dnia wybranego z kalendarza; oferta obsługuje również wyszukiwanie tekstowe.
+- **Wymóg rejestracji:** Gość niezalogowany nie może złożyć rezerwacji.
+- **Rejestracja i wiadomości e-mail:** Rejestracja z potwierdzeniem e-mail, opcjonalne potwierdzenie rezerwacji oraz reset hasła przez jednorazowy token (`forgot_password.php`, `reset_password.php`).
+- **5-etapowy kreator rezerwacji (`client_panel.php`):** Wybór usługi, specjalisty, dnia, godziny i potwierdzenie bez przeładowywania strony.
+- **Dostępność i kolizje:** Sloty uwzględniają godziny dyżurów i czas trwania usługi. System blokuje terminy w przeszłości i nakładające się rezerwacje; przed zapisem ponownie weryfikuje dostępność w transakcji z `SELECT ... FOR UPDATE`.
+- **Konto klienta:** Edycja danych i hasła, historia wizyt, przekładanie i anulowanie przyszłych rezerwacji oraz automatyczny **rabat stałego klienta -10%** od trzech zrealizowanych wizyt.
 
-### Zaplecze zależne od uprawnień (Pracownik vs Administrator)
-- **Dynamiczny interfejs zaplecza (`includes/admin_header.php`, `public/admin_calendar.php`):** Menu i zakres danych dostosowują się do roli zalogowanego użytkownika.
-- **Panel Pracownika (`employee_panel.php`):** Podgląd własnych dzisiejszych, przyszłych i archiwalnych wizyt, zmiana statusów, wgląd w dane pacjenta oraz zarządzanie własnym kalendarzem dyżurów.
-- **Panel Administratora (`admin_*.php`):** Pełne zarządzanie **klientami**, **kategoriami**, **usługami**, **kalendarzem placówki**, **zamówieniami** (z eksportem do CSV) oraz **pracownikami** (relacja N:M).
+### Zaplecze zależne od uprawnień
+- **Dynamiczny interfejs (`includes/admin_header.php`, `public/admin_calendar.php`):** Menu i zakres danych zależą od roli użytkownika.
+- **Panel pracownika (`employee_panel.php`):** Podgląd dzisiejszych, przyszłych i archiwalnych wizyt, szczegóły pacjenta, zmiana statusów i zarządzanie własnym grafikiem.
+- **Panel administratora (`admin_*.php`):** Zarządzanie klientami, kategoriami, usługami, kalendarzem placówki, rezerwacjami (w tym eksportem CSV) i pracownikami oraz przypisaniami usług w relacji N:M.
 
-### Rozwiązania w bazie danych (`database/database.sql`)
-- **Widoki (`VIEW`):** `v_services_offer`, `v_reservations_details`, `v_dashboard_stats`.
-- **Wyzwalacze (`TRIGGER`):** `trg_before_reservation_insert`, `trg_after_reservation_insert`, `trg_after_reservation_status_update`, `trg_after_user_role_employee`.
-- **Funkcje (`FUNCTION`):** `fn_calculate_end_time`, `fn_discount_price`.
-- **Transakcje SQL:** `PDO::beginTransaction()` + `SELECT ... FOR UPDATE` chroniące przed kolizją rezerwacji w tym samym czasie.
-
----
-
-## Dokumentacja i opis mechanizmów bazy
-- Pełna dokumentacja techniczna i użytkowa: [`DOKUMENTACJA.md`](DOKUMENTACJA.md)
-- Opis widoków, wyzwalaczy i funkcji usprawniających sklep: [`opis_widoki_wyzwalacze_funkcje.txt`](opis_widoki_wyzwalacze_funkcje.txt)
-- Schemat ERD bazy danych: [`database/diagram.md`](database/diagram.md)
+### Baza danych (`database/database.sql`)
+- **Widoki:** `v_services_offer`, `v_reservations_details`, `v_dashboard_stats`.
+- **Wyzwalacze:** `trg_before_reservation_insert`, `trg_after_reservation_insert`, `trg_after_reservation_status_update`, `trg_after_user_role_employee`.
+- **Funkcje:** `fn_calculate_end_time`, `fn_discount_price`.
+- **Transakcje:** `PDO::beginTransaction()` i `SELECT ... FOR UPDATE` chronią przed kolizją rezerwacji w tym samym czasie.
 
 ---
+
+## Dokumentacja
+- Dokumentacja techniczna i użytkowa: [`DOKUMENTACJA.md`](DOKUMENTACJA.md)
+- Opis widoków, wyzwalaczy i funkcji: [`opis_widoki_wyzwalacze_funkcje.txt`](opis_widoki_wyzwalacze_funkcje.txt)
+- Schemat ERD: [`database/diagram.md`](database/diagram.md)
 
 ## Testowe konta logowania
 
@@ -46,8 +66,9 @@ Kompletna aplikacja webowa zrealizowana w technologiach **PHP 8+ (PDO)**, **MySQ
 ---
 
 ## Szybki start (XAMPP)
-1. Sklonuj repozytorium do `C:\xampp\htdocs\Projekt-aplikacje`.
+1. Sklonuj repozytorium do `C:\xampp\htdocs\Projekt-aplikacje` lub innego katalogu `htdocs`.
 2. Uruchom **Apache** i **MySQL** w XAMPP.
-3. W `phpMyAdmin` utwórz bazę `fizjoterapia` i zaimportuj plik `database/database.sql`.
-4. Skopiuj `includes/config.example.php` jako `includes/config.php` i sprawdź nazwę bazy (`fizjoterapia`).
-5. Otwórz `http://localhost/Projekt-aplikacje/`.
+3. W phpMyAdmin utwórz bazę `fizjoterapia` (kodowanie `utf8mb4_unicode_ci`) i zaimportuj `database/database.sql`.
+4. Skopiuj `includes/config.example.php` jako `includes/config.php` i sprawdź parametry połączenia, w tym nazwę bazy (`fizjoterapia`).
+5. Otwórz `http://localhost/Projekt-aplikacje/public/index.php`.
+
