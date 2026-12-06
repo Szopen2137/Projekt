@@ -176,11 +176,14 @@ erDiagram
 4. Skopiuj plik `includes/config.example.php` jako `includes/config.php` i sprawdź ustawienia połączenia (`$host = 'localhost'`, `$db = 'fizjoterapia'`, `$user = 'root'`, `$pass = ''`).
 5. Uruchom aplikację w przeglądarce pod adresem: `http://localhost/Projekt-aplikacje/`.
 
-### Publikacja na serwerze hostingowym (FTP + phpMyAdmin)
+### Publikacja na serwerze hostingowym (FTP + phpMyAdmin + wysyłka e-mail na domenie)
 1. W panelu hostingu utwórz bazę danych MySQL oraz użytkownika bazy danych.
 2. Zaloguj się do narzędzia **phpMyAdmin** na serwerze i zaimportuj skrypt `database/database.sql`.
 3. W pliku `includes/config.php` wpisz docelowe parametry połączenia z bazą na serwerze (`$host`, `$db`, `$user`, `$pass`).
-4. Prześlij pliki projektu przez klienta FTP (np. FileZilla) do katalogu domeny (`public_html`).
+4. **Wysyłka e-mail na domenie (`includes/mailer.php`):**
+   - **Automatycznie na hostingu współdzielonym:** Po opublikowaniu na domenie aplikacja automatycznie wyłącza lokalny podgląd roboczy i wysyła prawdziwe e-maile z adresu `no-reply@twoja-domena` (z poprawnymi nagłówkami SPF/koperty `-f`).
+   - **Przez skrzynkę SMTP (zalecane dla 100% dostarczalności / VPS):** W pliku `includes/config.php` możesz opcjonalnie wpisać dane skrzynki pocztowej z domeny lub Gmaila (`$smtpHost`, `$smtpPort` `587`/`465`, `$smtpUser`, `$smtpPass`) – wbudowany klient TLS/SSL wyśle wiadomości bezpośrednio przez serwer pocztowy.
+5. Prześlij pliki projektu przez klienta FTP (np. FileZilla) do katalogu domeny (`public_html`).
 
 ---
 
