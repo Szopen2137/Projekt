@@ -111,5 +111,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $validReset) {
             </div>
         </div>
     </div>
+
+    <?php require_once '../includes/footer.php'; ?>
 </body>
 </html>

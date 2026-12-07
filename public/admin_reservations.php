@@ -13,10 +13,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if ($reservationId > 0 && in_array($newStatus, $allowedStatuses, true)) {
         try {
-            // Zmiana statusu uruchamia WYZWALACZ trg_after_reservation_status_update
             $stmt = $pdo->prepare('UPDATE reservations SET status = :status WHERE id = :id');
             $stmt->execute(['status' => $newStatus, 'id' => $reservationId]);
-            $successMsg = "Status zamówienia #$reservationId został zmieniony na: $newStatus (zapisano wpis w dzienniku wyzwalaczy).";
+            $successMsg = "Status zamówienia #$reservationId został zmieniony na: $newStatus.";
         } catch (\PDOException $e) {
             $errorMsg = 'Nie udało się zmienić statusu zamówienia.';
         }
@@ -106,7 +105,7 @@ $exportQuery = http_build_query([
         <div class="panel-welcome">
             <div class="badge-role badge-admin">Moduł Zarządzania</div>
             <h1>Zarządzanie Zamówieniami (Wizytami)</h1>
-            <p>Przeglądaj dane z widoku <code>v_reservations_details</code>, filtruj zamówienia, zmieniaj ich statusy oraz eksportuj zestawienia do pliku CSV.</p>
+            <p>Przeglądaj listę wszystkich rezerwacji, filtruj zamówienia, zmieniaj ich statusy oraz eksportuj zestawienia do pliku CSV.</p>
         </div>
 
         <?php if ($errorMsg): ?>
@@ -230,5 +229,7 @@ $exportQuery = http_build_query([
             </div>
         </div>
     </main>
+
+    <?php require_once '../includes/footer.php'; ?>
 </body>
 </html>

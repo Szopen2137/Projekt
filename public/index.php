@@ -300,5 +300,7 @@ for ($i = 0; $i < 14; $i++) {
             <?php endif; ?>
         </section>
     </main>
+
+    <?php require_once '../includes/footer.php'; ?>
 </body>
 </html>

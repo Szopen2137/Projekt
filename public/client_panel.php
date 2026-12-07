@@ -995,6 +995,7 @@ function getStatusBadgeClass(string $status): string
         </section>
     </main>
 
+    <?php require_once '../includes/footer.php'; ?>
     <script src="../js/script.js"></script>
 </body>
 </html>

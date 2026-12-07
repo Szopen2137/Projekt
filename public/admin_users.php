@@ -96,12 +96,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
     } elseif ($action === 'change_role') {
         $newRole = $_POST['role'] ?? 'client';
+        $roleNamesPl = [
+            'client'   => 'Klient',
+            'employee' => 'Pracownik',
+            'admin'    => 'Administrator'
+        ];
         if (in_array($newRole, ['client', 'employee', 'admin'], true)) {
             try {
-                // Zmiana na 'employee' uruchamia automatycznie WYZWALACZ trg_after_user_role_employee
                 $stmt = $pdo->prepare('UPDATE users SET role = :role WHERE id = :id');
                 $stmt->execute(['role' => $newRole, 'id' => $targetUserId]);
-                $successMsg = 'Rola użytkownika #' . $targetUserId . ' została zmieniona na: ' . $newRole . '.';
+                $successMsg = 'Rola użytkownika #' . $targetUserId . ' została zmieniona na: ' . ($roleNamesPl[$newRole] ?? $newRole) . '.';
             } catch (\PDOException $e) {
                 $errorMsg = 'Nie udało się zmienić roli użytkownika.';
             }
@@ -224,9 +228,9 @@ $users = $stmt->fetchAll();
                                 <div class="form-group">
                                     <label>Rola w systemie *</label>
                                     <select name="role" class="form-control">
-                                        <option value="client">Klient (client)</option>
-                                        <option value="employee">Pracownik (employee)</option>
-                                        <option value="admin">Administrator (admin)</option>
+                                        <option value="client">Klient</option>
+                                        <option value="employee">Pracownik</option>
+                                        <option value="admin">Administrator</option>
                                     </select>
                                 </div>
                                 <div class="form-group">
@@ -258,9 +262,9 @@ $users = $stmt->fetchAll();
                             <label for="role">Filtruj wg roli:</label>
                             <select id="role" name="role" class="form-control">
                                 <option value="">-- Wszyscy użytkownicy --</option>
-                                <option value="client" <?php echo ($roleFilter === 'client') ? 'selected' : ''; ?>>Klienci (client)</option>
-                                <option value="employee" <?php echo ($roleFilter === 'employee') ? 'selected' : ''; ?>>Pracownicy (employee)</option>
-                                <option value="admin" <?php echo ($roleFilter === 'admin') ? 'selected' : ''; ?>>Administratorzy (admin)</option>
+                                <option value="client" <?php echo ($roleFilter === 'client') ? 'selected' : ''; ?>>Klienci</option>
+                                <option value="employee" <?php echo ($roleFilter === 'employee') ? 'selected' : ''; ?>>Pracownicy</option>
+                                <option value="admin" <?php echo ($roleFilter === 'admin') ? 'selected' : ''; ?>>Administratorzy</option>
                             </select>
                         </div>
 
@@ -313,14 +317,14 @@ $users = $stmt->fetchAll();
                                                     <input type="hidden" name="action" value="change_role">
                                                     <input type="hidden" name="user_id" value="<?php echo (int)$u['id']; ?>">
                                                     <select name="role" class="form-control" style="width:auto; padding:0.25rem 0.45rem; font-size:0.82rem;">
-                                                        <option value="client" <?php echo ($u['role'] === 'client') ? 'selected' : ''; ?>>client</option>
-                                                        <option value="employee" <?php echo ($u['role'] === 'employee') ? 'selected' : ''; ?>>employee</option>
-                                                        <option value="admin" <?php echo ($u['role'] === 'admin') ? 'selected' : ''; ?>>admin</option>
+                                                        <option value="client" <?php echo ($u['role'] === 'client') ? 'selected' : ''; ?>>Klient</option>
+                                                        <option value="employee" <?php echo ($u['role'] === 'employee') ? 'selected' : ''; ?>>Pracownik</option>
+                                                        <option value="admin" <?php echo ($u['role'] === 'admin') ? 'selected' : ''; ?>>Administrator</option>
                                                     </select>
                                                     <button type="submit" class="btn btn-outline btn-sm">Zmień</button>
                                                 </form>
                                             <?php else: ?>
-                                                <span class="role-pill role-admin">admin (Ty)</span>
+                                                <span class="role-pill role-admin">Administrator (Ty)</span>
                                             <?php endif; ?>
                                         </td>
                                         <td>
@@ -351,5 +355,7 @@ $users = $stmt->fetchAll();
             </div>
         </div>
     </main>
+
+    <?php require_once '../includes/footer.php'; ?>
 </body>
 </html>

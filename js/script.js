@@ -156,7 +156,15 @@ document.addEventListener('DOMContentLoaded', function () {
                 if (isSelected) {
                     btn.classList.add('cal-day-selected');
                 }
-                hoursSpan.textContent = shiftHours.split(',')[0];
+                const firstShift = shiftHours.split(',')[0].trim();
+                const shiftParts = firstShift.split(/[–-]/);
+                if (shiftParts.length === 2) {
+                    hoursSpan.appendChild(document.createTextNode(shiftParts[0] + '–'));
+                    hoursSpan.appendChild(document.createElement('wbr'));
+                    hoursSpan.appendChild(document.createTextNode(shiftParts[1]));
+                } else {
+                    hoursSpan.textContent = firstShift;
+                }
                 btn.title = 'Dyżur: ' + shiftHours + ' – kliknij, aby wybrać ' + dateStr;
                 btn.addEventListener('click', function () {
                     selectDate(dateStr);

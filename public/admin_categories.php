@@ -107,88 +107,94 @@ $categories = $categoriesStmt->fetchAll();
             <div class="alert alert-success"><?php echo htmlspecialchars($successMsg); ?></div>
         <?php endif; ?>
 
-        <div class="panel-grid">
-            <div class="card">
-                <div class="card-header">
-                    <h2><?php echo $editCategory ? 'Edytuj kategorię #' . (int)$editCategory['id'] : 'Dodaj nową kategorię'; ?></h2>
-                </div>
-                <div class="card-body">
-                    <form method="POST" action="admin_categories.php">
-                        <input type="hidden" name="action" value="<?php echo $editCategory ? 'edit' : 'add'; ?>">
-                        <?php if ($editCategory): ?>
-                            <input type="hidden" name="id" value="<?php echo (int)$editCategory['id']; ?>">
-                        <?php endif; ?>
+        <div class="card">
+            <div class="card-header">
+                <h2><?php echo $editCategory ? 'Edytuj kategorię #' . (int)$editCategory['id'] : 'Dodaj nową kategorię'; ?></h2>
+            </div>
+            <div class="card-body">
+                <form method="POST" action="admin_categories.php">
+                    <input type="hidden" name="action" value="<?php echo $editCategory ? 'edit' : 'add'; ?>">
+                    <?php if ($editCategory): ?>
+                        <input type="hidden" name="id" value="<?php echo (int)$editCategory['id']; ?>">
+                    <?php endif; ?>
 
-                        <div class="form-group">
+                    <div class="form-row" style="align-items: flex-start;">
+                        <div class="form-group" style="flex: 1;">
                             <label for="name">Nazwa kategorii *</label>
                             <input type="text" id="name" name="name" class="form-control" required
                                    value="<?php echo htmlspecialchars($editCategory['name'] ?? ''); ?>"
                                    placeholder="np. Masaże lecznicze">
                         </div>
 
-                        <div class="form-group">
+                        <div class="form-group" style="flex: 2;">
                             <label for="description">Opis kategorii</label>
-                            <textarea id="description" name="description" class="form-control" rows="4"
+                            <textarea id="description" name="description" class="form-control" rows="2"
                                       placeholder="Krótki opis zabiegów w tej kategorii..."><?php echo htmlspecialchars($editCategory['description'] ?? ''); ?></textarea>
                         </div>
-
-                        <button type="submit" class="btn btn-primary">
-                            <?php echo $editCategory ? 'Zapisz zmiany' : 'Dodaj kategorię'; ?>
-                        </button>
-                        <?php if ($editCategory): ?>
-                            <a href="admin_categories.php" class="btn btn-outline">Anuluj</a>
-                        <?php endif; ?>
-                    </form>
-                </div>
-            </div>
-
-            <div class="card">
-                <div class="card-header">
-                    <h2>Lista kategorii (<?php echo count($categories); ?>)</h2>
-                </div>
-                <div class="card-body">
-                    <div class="table-container">
-                        <table class="data-table">
-                            <thead>
-                                <tr>
-                                    <th>ID</th>
-                                    <th>Nazwa</th>
-                                    <th>Opis</th>
-                                    <th>Usługi</th>
-                                    <th>Akcje</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                <?php if (empty($categories)): ?>
-                                    <tr>
-                                        <td colspan="5" class="text-center">Brak zdefiniowanych kategorii.</td>
-                                    </tr>
-                                <?php else: ?>
-                                    <?php foreach ($categories as $cat): ?>
-                                        <tr>
-                                            <td>#<?php echo (int)$cat['id']; ?></td>
-                                            <td><strong><?php echo htmlspecialchars($cat['name']); ?></strong></td>
-                                            <td><?php echo htmlspecialchars($cat['description'] ?? '—'); ?></td>
-                                            <td><?php echo (int)$cat['services_count']; ?></td>
-                                            <td>
-                                                <div class="action-buttons">
-                                                    <a href="admin_categories.php?edit=<?php echo (int)$cat['id']; ?>" class="btn btn-outline btn-sm">Edytuj</a>
-                                                    <form method="POST" action="admin_categories.php" onsubmit="return confirm('Czy na pewno chcesz usunąć tę kategorię?');">
-                                                        <input type="hidden" name="action" value="delete">
-                                                        <input type="hidden" name="id" value="<?php echo (int)$cat['id']; ?>">
-                                                        <button type="submit" class="btn btn-danger btn-sm">Usuń</button>
-                                                    </form>
-                                                </div>
-                                            </td>
-                                        </tr>
-                                    <?php endforeach; ?>
-                                <?php endif; ?>
-                            </tbody>
-                        </table>
                     </div>
+
+                    <button type="submit" class="btn btn-primary">
+                        <?php echo $editCategory ? 'Zapisz zmiany' : 'Dodaj kategorię'; ?>
+                    </button>
+                    <?php if ($editCategory): ?>
+                        <a href="admin_categories.php" class="btn btn-outline">Anuluj</a>
+                    <?php endif; ?>
+                </form>
+            </div>
+        </div>
+
+        <div class="card mt-4">
+            <div class="card-header">
+                <h2>Lista kategorii (<?php echo count($categories); ?>)</h2>
+            </div>
+            <div class="card-body">
+                <div class="table-container">
+                    <table class="data-table">
+                        <thead>
+                            <tr>
+                                <th style="width: 70px;">ID</th>
+                                <th style="min-width: 220px;">Nazwa kategorii</th>
+                                <th>Opis</th>
+                                <th style="width: 150px; white-space: nowrap;">Przypisane usługi</th>
+                                <th style="width: 170px;">Akcje</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <?php if (empty($categories)): ?>
+                                <tr>
+                                    <td colspan="5" class="text-center">Brak zdefiniowanych kategorii.</td>
+                                </tr>
+                            <?php else: ?>
+                                <?php foreach ($categories as $cat): ?>
+                                    <tr>
+                                        <td>#<?php echo (int)$cat['id']; ?></td>
+                                        <td><strong><?php echo htmlspecialchars($cat['name']); ?></strong></td>
+                                        <td><?php echo htmlspecialchars($cat['description'] ?: '—'); ?></td>
+                                        <td>
+                                            <span class="status-badge status-potwierdzona">
+                                                <?php echo (int)$cat['services_count']; ?> usł.
+                                            </span>
+                                        </td>
+                                        <td>
+                                            <div class="action-buttons">
+                                                <a href="admin_categories.php?edit=<?php echo (int)$cat['id']; ?>" class="btn btn-outline btn-sm">Edytuj</a>
+                                                <form method="POST" action="admin_categories.php" onsubmit="return confirm('Czy na pewno chcesz usunąć tę kategorię?');">
+                                                    <input type="hidden" name="action" value="delete">
+                                                    <input type="hidden" name="id" value="<?php echo (int)$cat['id']; ?>">
+                                                    <button type="submit" class="btn btn-danger btn-sm">Usuń</button>
+                                                </form>
+                                            </div>
+                                        </td>
+                                    </tr>
+                                <?php endforeach; ?>
+                            <?php endif; ?>
+                        </tbody>
+                    </table>
                 </div>
             </div>
         </div>
     </main>
+
+    <?php require_once '../includes/footer.php'; ?>
 </body>
 </html>

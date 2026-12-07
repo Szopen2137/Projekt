@@ -11,11 +11,24 @@ $stats = [
     'total_revenue'            => 0.00
 ];
 $usersList = [];
-$recentLogs = [];
 $recentEmails = [];
 
+$emailTypeLabels = [
+    'registration'   => 'Rejestracja',
+    'reservation'    => 'Rezerwacja',
+    'password_reset' => 'Reset hasła',
+    'status_change'  => 'Zmiana statusu',
+    'cancellation'   => 'Anulowanie',
+    'info'           => 'Powiadomienie'
+];
+
+$roleLabels = [
+    'admin'    => 'Administrator',
+    'employee' => 'Pracownik',
+    'client'   => 'Klient'
+];
+
 try {
-    // Pobranie statystyk z WIDOKU SQL v_dashboard_stats
     $row = $pdo->query('SELECT * FROM v_dashboard_stats LIMIT 1')->fetch();
     if ($row) {
         $stats = $row;
@@ -23,17 +36,6 @@ try {
 
     $usersStmt = $pdo->query('SELECT id, name, surname, email, phone, role, active, created_at FROM users ORDER BY id DESC LIMIT 8');
     $usersList = $usersStmt->fetchAll();
-
-    // Ostatnie wpisy z tabeli reservation_logs (generowane automatycznie przez WYZWALACZE SQL)
-    $logsStmt = $pdo->query('
-        SELECT rl.*, r.reservation_date, u.name, u.surname
-        FROM reservation_logs rl
-        JOIN reservations r ON rl.reservation_id = r.id
-        JOIN users u ON r.user_id = u.id
-        ORDER BY rl.id DESC
-        LIMIT 6
-    ');
-    $recentLogs = $logsStmt->fetchAll();
 
     $emailsStmt = $pdo->query('SELECT * FROM email_logs ORDER BY id DESC LIMIT 5');
     $recentEmails = $emailsStmt->fetchAll();
@@ -54,8 +56,8 @@ try {
     <main class="panel-container">
         <div class="panel-welcome">
             <div class="badge-role badge-admin">Uprawnienia: Administrator</div>
-            <h1>Panel Zarządzania Zapleczem (Dashboard)</h1>
-            <p>Podsumowanie danych z widoku SQL <code>v_dashboard_stats</code>, dziennik wyzwalaczy oraz szybki dostęp do zarządzania klientami, kategoriami, usługami, kalendarzem, zamówieniami i pracownikami.</p>
+            <h1>Panel Zarządzania Zapleczem</h1>
+            <p>Podsumowanie najważniejszych statystyk gabinetu, ostatnie powiadomienia oraz szybki dostęp do zarządzania klientami, kategoriami, usługami, kalendarzem, zamówieniami i pracownikami.</p>
         </div>
 
         <div class="stats-grid">
@@ -85,77 +87,40 @@ try {
             </div>
         </div>
 
-        <div class="panel-grid mt-4">
-            <div class="card">
-                <div class="card-header">
-                    <h2>Dziennik Wyzwalaczy SQL (<code>reservation_logs</code>)</h2>
-                </div>
-                <div class="card-body">
-                    <div class="table-container">
-                        <table class="data-table">
-                            <thead>
-                                <tr>
-                                    <th>Wizyta</th>
-                                    <th>Klient</th>
-                                    <th>Zmiana statusu</th>
-                                    <th>Czas zdarzenia</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                <?php if (empty($recentLogs)): ?>
-                                    <tr><td colspan="4" class="text-center text-muted">Brak wpisów w dzienniku wyzwalaczy.</td></tr>
-                                <?php else: ?>
-                                    <?php foreach ($recentLogs as $lg): ?>
-                                        <tr>
-                                            <td>#<?php echo (int)$lg['reservation_id']; ?></td>
-                                            <td><?php echo htmlspecialchars($lg['name'] . ' ' . $lg['surname']); ?></td>
-                                            <td>
-                                                <?php if ($lg['old_status']): ?>
-                                                    <span class="text-muted"><?php echo htmlspecialchars($lg['old_status']); ?> &rarr;</span>
-                                                <?php endif; ?>
-                                                <strong><?php echo htmlspecialchars($lg['new_status']); ?></strong>
-                                            </td>
-                                            <td style="font-size:0.8rem;"><?php echo htmlspecialchars($lg['changed_at']); ?></td>
-                                        </tr>
-                                    <?php endforeach; ?>
-                                <?php endif; ?>
-                            </tbody>
-                        </table>
-                    </div>
-                </div>
+        <div class="card mt-4">
+            <div class="card-header">
+                <h2>Ostatnie Powiadomienia E-mail</h2>
             </div>
-
-            <div class="card">
-                <div class="card-header">
-                    <h2>Ostatnie Powiadomienia E-mail (<code>email_logs</code>)</h2>
-                </div>
-                <div class="card-body">
-                    <div class="table-container">
-                        <table class="data-table">
-                            <thead>
-                                <tr>
-                                    <th>Odbiorca</th>
-                                    <th>Temat wiadomości</th>
-                                    <th>Typ</th>
-                                    <th>Wysłano</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                <?php if (empty($recentEmails)): ?>
-                                    <tr><td colspan="4" class="text-center text-muted">Brak wysłanych wiadomości e-mail.</td></tr>
-                                <?php else: ?>
-                                    <?php foreach ($recentEmails as $em): ?>
-                                        <tr>
-                                            <td><?php echo htmlspecialchars($em['recipient_email']); ?></td>
-                                            <td><?php echo htmlspecialchars($em['subject']); ?></td>
-                                            <td><span class="status-badge status-active"><?php echo htmlspecialchars($em['email_type']); ?></span></td>
-                                            <td style="font-size:0.8rem;"><?php echo htmlspecialchars($em['sent_at']); ?></td>
-                                        </tr>
-                                    <?php endforeach; ?>
-                                <?php endif; ?>
-                            </tbody>
-                        </table>
-                    </div>
+            <div class="card-body">
+                <div class="table-container table-container-no-scroll">
+                    <table class="data-table">
+                        <thead>
+                            <tr>
+                                <th>Odbiorca</th>
+                                <th>Temat wiadomości</th>
+                                <th>Rodzaj</th>
+                                <th>Data wysłania</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <?php if (empty($recentEmails)): ?>
+                                <tr><td colspan="4" class="text-center text-muted">Brak wysłanych wiadomości e-mail.</td></tr>
+                            <?php else: ?>
+                                <?php foreach ($recentEmails as $em): ?>
+                                    <?php
+                                    $rawType = (string)($em['email_type'] ?? '');
+                                    $plType = $emailTypeLabels[$rawType] ?? 'Powiadomienie';
+                                    ?>
+                                    <tr>
+                                        <td><?php echo htmlspecialchars($em['recipient_email']); ?></td>
+                                        <td><?php echo htmlspecialchars($em['subject']); ?></td>
+                                        <td><span class="status-badge status-active"><?php echo htmlspecialchars($plType); ?></span></td>
+                                        <td style="white-space:nowrap; font-size:0.85rem;"><?php echo htmlspecialchars($em['sent_at']); ?></td>
+                                    </tr>
+                                <?php endforeach; ?>
+                            <?php endif; ?>
+                        </tbody>
+                    </table>
                 </div>
             </div>
         </div>
@@ -193,7 +158,7 @@ try {
                                         <td><?php echo htmlspecialchars($u['phone'] ?? '—'); ?></td>
                                         <td>
                                             <span class="role-pill role-<?php echo htmlspecialchars($u['role']); ?>">
-                                                <?php echo htmlspecialchars($u['role']); ?>
+                                                <?php echo htmlspecialchars($roleLabels[$u['role']] ?? $u['role']); ?>
                                             </span>
                                         </td>
                                         <td>
@@ -211,5 +176,7 @@ try {
             </div>
         </div>
     </main>
+
+    <?php require_once '../includes/footer.php'; ?>
 </body>
 </html>

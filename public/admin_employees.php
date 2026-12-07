@@ -156,7 +156,7 @@ $availableUsers = $pdo->query('
     <main class="panel-container">
         <div class="panel-welcome">
             <div class="badge-role badge-admin">Moduł Zarządzania</div>
-            <h1>Pracownicy, Usługi (N:M) i Dostępność</h1>
+            <h1>Pracownicy, Przypisane Usługi i Dostępność</h1>
             <p>Zarządzaj kadrą fizjoterapeutów, przypisuj im wykonywane zabiegi oraz określaj grafik godzin pracy.</p>
         </div>
 
@@ -216,7 +216,7 @@ $availableUsers = $pdo->query('
                                 </div>
 
                                 <div class="form-group">
-                                    <label>Wykonywane zabiegi (Relacja N:M – zaznacz usługi):</label>
+                                    <label>Wykonywane zabiegi (zaznacz usługi):</label>
                                     <div style="display:grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap:0.5rem; margin-top:0.4rem;">
                                         <?php foreach ($allServices as $srv): ?>
                                             <label style="font-weight:normal; display:flex; align-items:center; gap:0.4rem; background:#f8fafc; padding:0.45rem 0.65rem; border-radius:6px; border:1px solid #e2e8f0;">
@@ -359,5 +359,7 @@ $availableUsers = $pdo->query('
             </div>
         </div>
     </main>
+
+    <?php require_once '../includes/footer.php'; ?>
 </body>
 </html>
